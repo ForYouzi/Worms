@@ -8,24 +8,27 @@ import shutil
 import sys
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 release = runpy.run_path(str(ROOT / 'script/desktop-release'))
 SHA = 'a' * 40
-TAG = 'v0.0.1'
+MANIFEST = tomllib.loads((ROOT / 'crates/zed/Cargo.toml').read_text())
+VERSION = MANIFEST['package']['version']
+TAG = f'v{VERSION}'
 
 
 class ReleaseTests(unittest.TestCase):
     def test_desktop_manifest(self):
-        import tomllib
-        manifest = tomllib.loads((ROOT / 'crates/zed/Cargo.toml').read_text())
-        package = manifest['package']
+        package = MANIFEST['package']
         release['validate_tag'](TAG, package)
+        cli = tomllib.loads((ROOT / 'crates/cli/Cargo.toml').read_text())
+        self.assertEqual(cli['package']['version'], VERSION)
         self.assertEqual(package['metadata']['bundle-stable']['osx_url_schemes'], ['worms'])
-        self.assertTrue({'auto_update', 'auto_update_ui', 'action_log'}.isdisjoint(manifest['dependencies']))
-        self.assertIn('worms', [binary['name'] for binary in manifest['bin']])
+        self.assertTrue({'auto_update', 'auto_update_ui', 'action_log'}.isdisjoint(MANIFEST['dependencies']))
+        self.assertIn('worms', [binary['name'] for binary in MANIFEST['bin']])
         self.assertEqual(package['metadata']['bundle-stable']['identifier'], 'org.worms.editor')
 
     def test_inline_logo_size(self):
@@ -60,10 +63,12 @@ class ReleaseTests(unittest.TestCase):
             self.assertTrue({16, 32, 48, 256} <= sizes)
 
     def test_identity(self):
-        package = {'version': '0.0.1', 'default-run': 'worms',
+        package = {'version': VERSION, 'default-run': 'worms',
                    'metadata': {'bundle-stable': {'name': 'Worms'}}}
         release['validate_tag'](TAG, package)
-        for tag in ['v0.0.2', 'v00.0.1', '0.0.1', 'v0.0.1-rc1', 'v1', 'v0.0.1\n']:
+        base, patch_number = TAG.rsplit('.', 1)
+        next_tag = f'{base}.{int(patch_number) + 1}'
+        for tag in [next_tag, f'v0{VERSION}', VERSION, f'{TAG}-rc1', 'v1', f'{TAG}\n']:
             with self.assertRaises(ValueError):
                 release['validate_tag'](tag, package)
         for field, wrong in [('default-run', 'zed'), ('metadata', {'bundle-stable': {'name': 'Zed'}})]:
@@ -113,7 +118,7 @@ class ReleaseTests(unittest.TestCase):
             root = Path(folder)
             (root / 'crates/zed').mkdir(parents=True)
             (root / 'crates/zed/Cargo.toml').write_text(
-                '[package]\nversion="0.0.1"\ndefault-run="worms"\n[package.metadata.bundle-stable]\nname="Worms"\n')
+                f'[package]\nversion="{VERSION}"\ndefault-run="worms"\n[package.metadata.bundle-stable]\nname="Worms"\n')
             runs = [dict(id=8, head_sha=SHA, head_branch='main', event='push', status='completed', conclusion='success')]
             jobs = [dict(name=name, conclusion='success') for name in release['JOBS']]
             replies = {'commits/main': {'sha': SHA}, f'commits/refs/tags/{TAG}': {'sha': SHA},
@@ -201,13 +206,13 @@ class ReleaseTests(unittest.TestCase):
                 editor, launcher = release['executables'](root, target)
                 for path in [editor, launcher]:
                     path.parent.mkdir(exist_ok=True, parents=True)
-                    path.write_text('#!/bin/sh\necho "Worms 0.0.1 – demo"\n')
+                    path.write_text(f'#!/bin/sh\necho "Worms {VERSION} – demo"\n')
                     path.chmod(0o755)
                 release['smoke'](root, target, TAG)
-                launcher.write_text('#!/bin/sh\necho "Worms 0.0.10"\n')
+                launcher.write_text(f'#!/bin/sh\necho "Worms {VERSION}0"\n')
                 with self.assertRaises(ValueError):
                     release['smoke'](root, target, TAG)
-                launcher.write_text('#!/bin/sh\necho "Zed 0.0.1"\n')
+                launcher.write_text(f'#!/bin/sh\necho "Zed {VERSION}"\n')
                 with self.assertRaises(ValueError):
                     release['smoke'](root, target, TAG)
 
@@ -220,7 +225,7 @@ class ReleaseTests(unittest.TestCase):
             build.mkdir(parents=True)
             for binary in ['worms', 'cli']:
                 path = build / binary
-                path.write_text('#!/bin/sh\necho "Worms 0.0.1"\n')
+                path.write_text(f'#!/bin/sh\necho "Worms {VERSION}"\n')
                 path.chmod(0o755)
             for name in ['LICENSE-APACHE', 'LICENSE-GPL', 'assets/licenses.md', 'crates/zed/resources/app-icon.png']:
                 path = source / name
@@ -273,7 +278,7 @@ class ReleaseTests(unittest.TestCase):
             manifest.write_text('[package.metadata.bundle-stable]\nidentifier="org.example.Worms"\nosx_minimum_system_version="12.0"\nosx_url_schemes=["worms"]\n')
             for name in ('worms', 'cli'):
                 subprocess.run(['xcrun', 'clang', '-x', 'c', '-', '-o', build / name], check=True,
-                               input=b'#include <stdio.h>\nint main(){puts("Worms 0.0.1 fixture");return 0;}')
+                               input=f'#include <stdio.h>\nint main(){{puts("Worms {VERSION} fixture");return 0;}}'.encode())
             with patch.dict(release['package'].__globals__, ROOT=source):
                 archive = release['package']('macos-arm64', TAG)
             subprocess.run(['ditto', '-x', '-k', archive, source / 'output'], check=True)
