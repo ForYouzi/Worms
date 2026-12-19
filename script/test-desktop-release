@@ -43,7 +43,9 @@ class ReleaseTests(unittest.TestCase):
         import xml.etree.ElementTree as xml
         hero = xml.parse(ROOT / 'assets/readme/worms-hero.svg').getroot()
         self.assertGreater(int(hero.attrib['width']), int(hero.attrib['height']))
-        self.assertIn('Worms', ''.join(hero.itertext()))
+        hero_text = ''.join(hero.itertext())
+        self.assertIn('Worms', hero_text)
+        self.assertIn(f'v{VERSION}', hero_text)
         resources = ROOT / 'crates/zed/resources'
         for suffix in ('', '-dev', '-preview', '-nightly'):
             for scale, expected in [('', 512), ('@2x', 1024)]:

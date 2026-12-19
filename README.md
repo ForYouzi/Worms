@@ -1,6 +1,6 @@
 # Worms
 
-![Worms, a desktop text editor with a folded gold W](./assets/readme/worms-hero.svg)
+![Worms, a desktop text editor with a folded gold W and file tabs colored by Git status](./assets/readme/worms-hero.svg)
 
 Worms is a keyboard-first desktop text editor inspired by and forked from [Zed](https://github.com/zed-industries/zed). Open a folder and start editing in Vim mode. No editor account, sign-in prompt, or built-in AI. Keep the language servers, debugger, terminal, Git tools, and extensions you use every day.
 
