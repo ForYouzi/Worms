@@ -17,6 +17,37 @@ class WikiTests(unittest.TestCase):
     def test_pages(self):
         subprocess.run([WIKI, 'check'], cwd=ROOT, check=True)
 
+    def test_readme(self):
+        import re
+        readme = (ROOT / 'README.md').read_text()
+        self.assertIn('# Worms', readme)
+        self.assertIn('inspired by and forked from [zed]', readme.lower())
+        images = re.findall(r'!\[([^\]]*)\]\(([^)]+)\)', readme)
+        self.assertTrue(any('worms-hero' in path for _, path in images))
+        screenshots = set()
+        for alt, name in images:
+            if not name.startswith('./assets/readme/'):
+                continue
+            self.assertTrue(alt.strip())
+            path = ROOT / name
+            self.assertTrue(path.is_file(), name)
+            if path.name.startswith('apollo-'):
+                data = path.read_bytes()
+                self.assertTrue(data.startswith(b'\x89PNG\r\n\x1a\n'))
+                self.assertGreaterEqual(int.from_bytes(data[16:20], 'big'), 768)
+                screenshots.add(data)
+        self.assertGreaterEqual(len(screenshots), 2)
+        for link in re.findall(r'\]\((\./[^)#?]+)', readme):
+            self.assertTrue((ROOT / link).is_file(), link)
+
+    def test_support_links(self):
+        feedback = (ROOT / 'crates/feedback/src/feedback.rs').read_text()
+        templates = ''.join(path.read_text() for path in (ROOT / '.github/ISSUE_TEMPLATE').glob('*.yml'))
+        for text in (feedback, templates):
+            self.assertIn('https://github.com/ForYouzi/Worms/issues', text)
+            self.assertNotRegex(text, r'zed-industries/zed|zedindustries|hi@zed\.dev|Agent Panel')
+        self.assertNotIn('environment={}', feedback)
+
     def test_publication_scope(self):
         workflow = (ROOT / '.github/workflows/publish-wiki.yml').read_text()
         for text in ['branches: [main]', 'pull_request:', 'contents: read', 'contents: write',

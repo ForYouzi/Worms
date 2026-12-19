@@ -52,7 +52,7 @@ pub mod split_editor_view;
 mod bookmarks;
 #[cfg(test)]
 mod code_completion_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "upstream-ai-tests"))]
 mod edit_prediction_tests;
 #[cfg(test)]
 mod editor_block_comment_tests;
@@ -90,15 +90,15 @@ pub use display_map::{
     ChunkRenderer, ChunkRendererContext, DisplayPoint, FoldPlaceholder, HighlightKey,
     NavigationOverlayKey, SemanticTokenHighlight,
 };
+#[cfg(test)]
+pub(crate) use edit_prediction::edit_prediction_edit_text;
 pub use edit_prediction::make_suggestion_styles;
 pub(crate) use edit_prediction::{
     EditDisplayMode, EditPrediction, EditPredictionPreview, EditPredictionSettings,
     EditPredictionState, MenuEditPredictionsPolicy, RegisteredEditPredictionDelegate,
 };
-#[cfg(test)]
-pub(crate) use edit_prediction::{
-    EditPredictionKeybindAction, EditPredictionKeybindSurface, edit_prediction_edit_text,
-};
+#[cfg(all(test, feature = "upstream-ai-tests"))]
+pub(crate) use edit_prediction::{EditPredictionKeybindAction, EditPredictionKeybindSurface};
 pub use edit_prediction_types::Direction;
 pub use edit_prediction_types::EditPredictionRequestTrigger;
 pub use editor_settings::{

@@ -380,6 +380,7 @@ struct PanelEntry {
 
 pub struct PanelButtons {
     dock: Entity<Dock>,
+    in_rail: bool,
     _settings_subscription: Subscription,
 }
 
@@ -1201,6 +1202,12 @@ impl Dock {
         cx.notify();
     }
 
+    pub(crate) fn has_panel_buttons(&self, window: &Window, cx: &App) -> bool {
+        self.panel_entries
+            .iter()
+            .any(|entry| entry.panel.icon(window, cx).is_some())
+    }
+
     pub fn toggle_action(&self) -> Box<dyn Action> {
         match self.position {
             DockPosition::Left => crate::ToggleLeftDock.boxed_clone(),
@@ -1370,13 +1377,89 @@ impl Render for Dock {
 
 impl PanelButtons {
     pub fn new(dock: Entity<Dock>, cx: &mut Context<Self>) -> Self {
+        Self::build(dock, false, cx)
+    }
+
+    /// Buttons for the tool window rail. Left and bottom dock buttons live in
+    /// the rail and fall back to the status bar when the window is compact.
+    pub fn new_rail(dock: Entity<Dock>, cx: &mut Context<Self>) -> Self {
+        Self::build(dock, true, cx)
+    }
+
+    fn build(dock: Entity<Dock>, in_rail: bool, cx: &mut Context<Self>) -> Self {
         cx.observe(&dock, |_, _, cx| cx.notify()).detach();
         let settings_subscription = cx.observe_global::<SettingsStore>(|_, cx| cx.notify());
         Self {
             dock,
+            in_rail,
             _settings_subscription: settings_subscription,
         }
     }
+}
+
+/// The tool window stripe beside the left dock. It is a separate view because
+/// panels such as the terminal read the workspace to decide whether they have a
+/// button, which they cannot do while the workspace is rendering.
+pub struct ToolWindowRail {
+    left_dock: Entity<Dock>,
+    bottom_dock: Entity<Dock>,
+    left_buttons: Entity<PanelButtons>,
+    bottom_buttons: Entity<PanelButtons>,
+    _subscriptions: [Subscription; 3],
+}
+
+impl ToolWindowRail {
+    pub fn new(left_dock: Entity<Dock>, bottom_dock: Entity<Dock>, cx: &mut Context<Self>) -> Self {
+        let left_buttons = cx.new(|cx| PanelButtons::new_rail(left_dock.clone(), cx));
+        let bottom_buttons = cx.new(|cx| PanelButtons::new_rail(bottom_dock.clone(), cx));
+        let subscriptions = [
+            cx.observe(&left_dock, |_, _, cx| cx.notify()),
+            cx.observe(&bottom_dock, |_, _, cx| cx.notify()),
+            cx.observe_global::<SettingsStore>(|_, cx| cx.notify()),
+        ];
+        Self {
+            left_dock,
+            bottom_dock,
+            left_buttons,
+            bottom_buttons,
+            _subscriptions: subscriptions,
+        }
+    }
+}
+
+impl Render for ToolWindowRail {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let has_buttons = [&self.left_dock, &self.bottom_dock]
+            .into_iter()
+            .any(|dock| dock.read(cx).has_panel_buttons(window, cx));
+        if !has_buttons || crate::is_compact_window(window) {
+            return div().into_any_element();
+        }
+
+        let colors = cx.theme().colors();
+        v_flex()
+            .id("tool-window-rail")
+            .debug_selector(|| "tool-window-rail".into())
+            .role(gpui::Role::Toolbar)
+            .aria_label("Tool windows")
+            .tab_group()
+            .flex_none()
+            .h_full()
+            .justify_between()
+            .p_1()
+            .bg(colors.status_bar_background)
+            .border_t_1()
+            .border_b_1()
+            .border_r_1()
+            .border_color(colors.border)
+            .child(self.left_buttons.clone())
+            .child(self.bottom_buttons.clone())
+            .into_any_element()
+    }
+}
+
+fn shown_in_rail(position: DockPosition, compact_window: bool) -> bool {
+    position != DockPosition::Right && !compact_window
 }
 
 impl Render for PanelButtons {
@@ -1385,10 +1468,24 @@ impl Render for PanelButtons {
         let active_index = dock.active_panel_index;
         let is_open = dock.is_open;
         let dock_position = dock.position;
+        let in_rail = self.in_rail;
 
-        let (menu_anchor, menu_attach) = match dock.position {
-            DockPosition::Left => (Anchor::BottomLeft, Anchor::TopLeft),
-            DockPosition::Bottom | DockPosition::Right => (Anchor::BottomRight, Anchor::TopRight),
+        if in_rail != shown_in_rail(dock_position, crate::is_compact_window(window)) {
+            return div().into_any_element();
+        }
+
+        let (menu_anchor, menu_attach) = match (in_rail, dock.position) {
+            (true, DockPosition::Bottom) => (Anchor::BottomLeft, Anchor::BottomRight),
+            (true, _) => (Anchor::TopLeft, Anchor::TopRight),
+            (false, DockPosition::Left) => (Anchor::BottomLeft, Anchor::TopLeft),
+            (false, DockPosition::Bottom | DockPosition::Right) => {
+                (Anchor::BottomRight, Anchor::TopRight)
+            }
+        };
+        let icon_size = if in_rail {
+            IconSize::Medium
+        } else {
+            IconSize::Small
         };
 
         let dock_entity = self.dock.clone();
@@ -1526,7 +1623,7 @@ impl Render for PanelButtons {
                             // Include active state in element ID to invalidate the cached
                             // tooltip when panel state changes (e.g., via keyboard shortcut)
                             let button = IconButton::new((name, is_active_button as u64), icon)
-                                .icon_size(IconSize::Small)
+                                .icon_size(icon_size)
                                 .toggle_state(is_active_button)
                                 .tab_index(0isize)
                                 .aria_label(icon_tooltip)
@@ -1559,6 +1656,14 @@ impl Render for PanelButtons {
             buttons.reverse();
         }
 
+        if in_rail {
+            return v_flex()
+                .gap_1()
+                .items_center()
+                .children(buttons)
+                .into_any_element();
+        }
+
         let has_buttons = !buttons.is_empty();
 
         h_flex()
@@ -1573,6 +1678,7 @@ impl Render for PanelButtons {
             .when(has_buttons && dock.position == DockPosition::Left, |this| {
                 this.child(Divider::vertical().color(DividerColor::Border))
             })
+            .into_any_element()
     }
 }
 
@@ -1611,6 +1717,9 @@ pub mod test {
         pub flexible: bool,
         pub activation_priority: u32,
         pub pane: Option<Entity<Pane>>,
+        pub icon: Option<ui::IconName>,
+        /// Reads the workspace when asked for its icon, like the terminal panel.
+        pub icon_reads_workspace: Option<WeakEntity<Workspace>>,
     }
     actions!(test_only, [ToggleTestPanel]);
 
@@ -1629,6 +1738,8 @@ pub mod test {
                 flexible: false,
                 activation_priority,
                 pane: None,
+                icon: None,
+                icon_reads_workspace: None,
             }
         }
 
@@ -1722,12 +1833,17 @@ pub mod test {
             self.flexible = flexible;
         }
 
-        fn icon(&self, _window: &Window, _: &App) -> Option<ui::IconName> {
-            None
+        fn icon(&self, _window: &Window, cx: &App) -> Option<ui::IconName> {
+            let workspace_has_panes = self
+                .icon_reads_workspace
+                .as_ref()
+                .and_then(WeakEntity::upgrade)
+                .is_none_or(|workspace| !workspace.read(cx).panes().is_empty());
+            self.icon.filter(|_| workspace_has_panes)
         }
 
         fn icon_tooltip(&self, _window: &Window, _cx: &App) -> Option<&'static str> {
-            None
+            self.icon.map(|_| "Test Panel")
         }
 
         fn toggle_action(&self) -> Box<dyn Action> {
@@ -1760,5 +1876,20 @@ pub mod test {
         fn focus_handle(&self, _cx: &App) -> FocusHandle {
             self.focus_handle.clone()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn left_and_bottom_buttons_move_to_status_bar_in_compact_windows() {
+        for position in [DockPosition::Left, DockPosition::Bottom] {
+            assert!(shown_in_rail(position, false));
+            assert!(!shown_in_rail(position, true));
+        }
+        assert!(!shown_in_rail(DockPosition::Right, false));
+        assert!(!shown_in_rail(DockPosition::Right, true));
     }
 }

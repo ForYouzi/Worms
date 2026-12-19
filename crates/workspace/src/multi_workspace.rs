@@ -6,10 +6,9 @@ use gpui::{
     Focusable, ManagedView, MouseButton, Pixels, Render, Subscription, Task, TaskExt, WeakEntity,
     Window, WindowId, actions, deferred, px,
 };
+use project::Project;
 pub use project::ProjectGroupKey;
-use project::{DisableAiSettings, Project, WorktreePaths};
 use remote::RemoteConnectionOptions;
-use settings::Settings;
 pub use settings::SidebarSide;
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -17,11 +16,6 @@ use std::rc::Rc;
 use ui::prelude::*;
 use util::ResultExt;
 use util::path_list::PathList;
-use zed_actions::agents_sidebar::{ImportThreads, ToggleThreadSwitcher};
-
-use agent_settings::AgentSettings;
-use settings::SidebarDockPosition;
-use ui::{ContextMenu, right_click_menu};
 
 const SIDEBAR_RESIZE_HANDLE_SIZE: Pixels = px(6.0);
 
@@ -49,12 +43,6 @@ actions!(
         MoveProjectUp,
         /// Moves the active project down in the sidebar.
         MoveProjectDown,
-        /// Activates the next thread in sidebar order.
-        NextThread,
-        /// Activates the previous thread in sidebar order.
-        PreviousThread,
-        /// Creates a new thread in the current workspace.
-        NewThread,
         /// Moves the active project to a new window.
         MoveProjectToNewWindow,
     ]
@@ -64,45 +52,6 @@ actions!(
 pub struct SidebarRenderState {
     pub open: bool,
     pub side: SidebarSide,
-}
-
-pub fn sidebar_side_context_menu(
-    id: impl Into<ElementId>,
-    cx: &App,
-) -> ui::RightClickMenu<ContextMenu> {
-    let current_position = AgentSettings::get_global(cx).threads_sidebar.position;
-    right_click_menu(id).menu(move |window, cx| {
-        let fs = <dyn fs::Fs>::global(cx);
-        ContextMenu::build(window, cx, move |mut menu, _, _cx| {
-            let positions: [(SidebarDockPosition, &str); 2] = [
-                (SidebarDockPosition::Left, "Left"),
-                (SidebarDockPosition::Right, "Right"),
-            ];
-            for (position, label) in positions {
-                let fs = fs.clone();
-                menu = menu.toggleable_entry(
-                    label,
-                    position == current_position,
-                    IconPosition::Start,
-                    None,
-                    move |_window, cx| {
-                        let side = match position {
-                            SidebarDockPosition::Left => "left",
-                            SidebarDockPosition::Right => "right",
-                        };
-                        telemetry::event!("Sidebar Side Changed", side = side);
-                        settings::update_settings_file(fs.clone(), cx, move |settings, _cx| {
-                            settings
-                                .agent
-                                .get_or_insert_default()
-                                .set_threads_sidebar_position(Some(position));
-                        });
-                    },
-                );
-            }
-            menu
-        })
-    })
 }
 
 pub enum MultiWorkspaceEvent {
@@ -124,37 +73,16 @@ pub trait Sidebar: Focusable + Render + EventEmitter<SidebarEvent> + Sized {
     fn has_notifications(&self, cx: &App) -> bool;
     fn side(&self, _cx: &App) -> SidebarSide;
 
+    /// Kept for sidebars outside Worms; the native project switcher has no thread list.
     fn is_threads_list_view_active(&self) -> bool {
-        true
-    }
-    /// Whether the sidebar still lists, under the old group, saved threads or terminals that do not move with the re-keyed workspace.
-    fn retains_project_group(
-        &self,
-        _old_worktree_paths: &WorktreePaths,
-        _new_git_worktree_paths: &WorktreePaths,
-        _cx: &App,
-    ) -> bool {
         false
     }
-    /// Makes focus reset back to the search editor upon toggling the sidebar from outside
+
+    /// Resets the sidebar's keyboard selection before it takes focus from outside.
     fn prepare_for_focus(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
-    /// Opens or cycles the thread switcher popup.
-    fn toggle_thread_switcher(
-        &mut self,
-        _select_last: bool,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) {
-    }
 
     /// Activates the next or previous project.
     fn cycle_project(&mut self, _forward: bool, _window: &mut Window, _cx: &mut Context<Self>) {}
-
-    /// Activates the next or previous thread in sidebar order.
-    fn cycle_thread(&mut self, _forward: bool, _window: &mut Window, _cx: &mut Context<Self>) {}
-
-    /// Opens the modal that imports threads from external agents.
-    fn import_threads(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
 
     /// Return an opaque JSON blob of sidebar-specific state to persist.
     fn serialized_state(&self, _cx: &App) -> Option<String> {
@@ -180,18 +108,8 @@ pub trait SidebarHandle: 'static + Send + Sync {
     fn has_notifications(&self, cx: &App) -> bool;
     fn to_any(&self) -> AnyView;
     fn entity_id(&self) -> EntityId;
-    fn toggle_thread_switcher(&self, select_last: bool, window: &mut Window, cx: &mut App);
     fn cycle_project(&self, forward: bool, window: &mut Window, cx: &mut App);
-    fn cycle_thread(&self, forward: bool, window: &mut Window, cx: &mut App);
-    fn import_threads(&self, window: &mut Window, cx: &mut App);
-
     fn is_threads_list_view_active(&self, cx: &App) -> bool;
-    fn retains_project_group(
-        &self,
-        old_worktree_paths: &WorktreePaths,
-        new_git_worktree_paths: &WorktreePaths,
-        cx: &App,
-    ) -> bool;
 
     fn side(&self, cx: &App) -> SidebarSide;
     fn serialized_state(&self, cx: &App) -> Option<String>;
@@ -226,7 +144,17 @@ impl<T: Sidebar> SidebarHandle for Entity<T> {
     }
 
     fn prepare_for_focus(&self, window: &mut Window, cx: &mut App) {
-        self.update(cx, |this, cx| this.prepare_for_focus(window, cx));
+        // Selecting the active project reads the MultiWorkspace handling this action.
+        let sidebar = self.clone();
+        window.defer(cx, move |window, cx| {
+            if sidebar
+                .read(cx)
+                .focus_handle(cx)
+                .contains_focused(window, cx)
+            {
+                sidebar.update(cx, |this, cx| this.prepare_for_focus(window, cx));
+            }
+        });
     }
 
     fn has_notifications(&self, cx: &App) -> bool {
@@ -241,15 +169,6 @@ impl<T: Sidebar> SidebarHandle for Entity<T> {
         Entity::entity_id(self)
     }
 
-    fn toggle_thread_switcher(&self, select_last: bool, window: &mut Window, cx: &mut App) {
-        let entity = self.clone();
-        window.defer(cx, move |window, cx| {
-            entity.update(cx, |this, cx| {
-                this.toggle_thread_switcher(select_last, window, cx);
-            });
-        });
-    }
-
     fn cycle_project(&self, forward: bool, window: &mut Window, cx: &mut App) {
         let entity = self.clone();
         window.defer(cx, move |window, cx| {
@@ -259,36 +178,8 @@ impl<T: Sidebar> SidebarHandle for Entity<T> {
         });
     }
 
-    fn cycle_thread(&self, forward: bool, window: &mut Window, cx: &mut App) {
-        let entity = self.clone();
-        window.defer(cx, move |window, cx| {
-            entity.update(cx, |this, cx| {
-                this.cycle_thread(forward, window, cx);
-            });
-        });
-    }
-
-    fn import_threads(&self, window: &mut Window, cx: &mut App) {
-        let entity = self.clone();
-        window.defer(cx, move |window, cx| {
-            entity.update(cx, |this, cx| {
-                this.import_threads(window, cx);
-            });
-        });
-    }
-
     fn is_threads_list_view_active(&self, cx: &App) -> bool {
         self.read(cx).is_threads_list_view_active()
-    }
-
-    fn retains_project_group(
-        &self,
-        old_worktree_paths: &WorktreePaths,
-        new_git_worktree_paths: &WorktreePaths,
-        cx: &App,
-    ) -> bool {
-        self.read(cx)
-            .retains_project_group(old_worktree_paths, new_git_worktree_paths, cx)
     }
 
     fn side(&self, cx: &App) -> SidebarSide {
@@ -386,18 +277,6 @@ impl MultiWorkspace {
                 task.detach();
             }
         });
-        let settings_subscription = cx.observe_global_in::<settings::SettingsStore>(window, {
-            let mut previous_multi_workspace_enabled = !DisableAiSettings::get_global(cx)
-                .disable_ai
-                && AgentSettings::get_global(cx).enabled;
-            move |this, window, cx| {
-                let multi_workspace_enabled = this.multi_workspace_enabled(cx);
-                if previous_multi_workspace_enabled && !multi_workspace_enabled {
-                    this.collapse_to_single_workspace(window, cx);
-                }
-                previous_multi_workspace_enabled = multi_workspace_enabled;
-            }
-        });
         Self::subscribe_to_workspace(&workspace, window, cx);
         let weak_self = cx.weak_entity();
         let active_workspace_id = Rc::new(Cell::new(workspace.entity_id()));
@@ -419,7 +298,7 @@ impl MultiWorkspace {
             pending_bindings_popup: None,
             pending_removal_tasks: Vec::new(),
             _serialize_task: None,
-            _subscriptions: vec![release_subscription, settings_subscription],
+            _subscriptions: vec![release_subscription],
             previous_focus_handle: None,
         }
     }
@@ -479,8 +358,11 @@ impl MultiWorkspace {
             .map_or(false, |s| s.is_threads_list_view_active(cx))
     }
 
-    pub fn multi_workspace_enabled(&self, cx: &App) -> bool {
-        !DisableAiSettings::get_global(cx).disable_ai && AgentSettings::get_global(cx).enabled
+    // shortcut: project switching no longer depends on AI settings, so this is
+    // always true. Other crates still branch on it. Upgrade: remove it with the
+    // single-workspace branches in `activate` and `open_project`.
+    pub fn multi_workspace_enabled(&self, _cx: &App) -> bool {
+        true
     }
 
     pub fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -651,12 +533,7 @@ impl MultiWorkspace {
                             .cloned();
                         let old_key =
                             ProjectGroupKey::from_worktree_paths(old_worktree_paths, host);
-                        this.handle_project_group_key_change(
-                            &workspace,
-                            &old_key,
-                            old_worktree_paths,
-                            cx,
-                        );
+                        this.handle_project_group_key_change(&workspace, &old_key, cx);
                     }
                 }
                 _ => {}
@@ -676,7 +553,6 @@ impl MultiWorkspace {
         &mut self,
         workspace: &Entity<Workspace>,
         old_key: &ProjectGroupKey,
-        old_worktree_paths: &WorktreePaths,
         cx: &mut Context<Self>,
     ) {
         if !self.is_workspace_retained(workspace) {
@@ -688,15 +564,7 @@ impl MultiWorkspace {
             return;
         }
 
-        // The Project already emitted WorktreePathsChanged which the
-        // sidebar handles for thread migration.
-        let project = workspace.read(cx).project().read(cx);
-        let new_git_worktree_paths = project.git_worktree_paths(cx);
-        let sidebar_retains_old_key = project.is_local()
-            && self.sidebar.as_ref().is_some_and(|sidebar| {
-                sidebar.retains_project_group(old_worktree_paths, &new_git_worktree_paths, cx)
-            });
-        self.rekey_project_group(old_key, &new_key, sidebar_retains_old_key, cx);
+        self.rekey_project_group(old_key, &new_key, cx);
         self.serialize(cx);
         cx.notify();
     }
@@ -759,7 +627,6 @@ impl MultiWorkspace {
         &mut self,
         old_key: &ProjectGroupKey,
         new_key: &ProjectGroupKey,
-        sidebar_retains_old_key: bool,
         cx: &App,
     ) {
         if old_key == new_key {
@@ -785,24 +652,6 @@ impl MultiWorkspace {
             .held
             .iter()
             .any(|held| held.pinned && held.workspace.read(cx).project_group_key(cx) == *old_key);
-        if sidebar_retains_old_key && !other_workspace_needs_old_key {
-            let old_group = self
-                .project_groups
-                .iter()
-                .enumerate()
-                .find(|(_, group)| group.key == *old_key)
-                .map(|(index, group)| (index, group.expanded));
-            if !new_key_exists && let Some((old_index, expanded)) = old_group {
-                self.project_groups.insert(
-                    old_index,
-                    ProjectGroupState {
-                        key: new_key.clone(),
-                        expanded,
-                    },
-                );
-            }
-            return;
-        }
 
         if new_key_exists {
             let active_key = self.workspace().read(cx).project_group_key(cx);
@@ -1508,27 +1357,6 @@ impl MultiWorkspace {
         let key = self.held[index].workspace.read(cx).project_group_key(cx);
         self.pin(index, key, cx);
         self.serialize(cx);
-        cx.notify();
-    }
-
-    /// Collapses to a single workspace, discarding all groups.
-    /// Used when multi-workspace is disabled by settings.
-    fn collapse_to_single_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sidebar_open {
-            self.close_sidebar(window, cx);
-        }
-
-        let displayed_workspace = self.workspace().clone();
-        for workspace in self.workspaces().cloned().collect::<Vec<_>>() {
-            if workspace != displayed_workspace {
-                self.detach_workspace(&workspace, cx);
-            }
-        }
-
-        for held in &mut self.held {
-            held.pinned = false;
-        }
-        self.project_groups.clear();
         cx.notify();
     }
 
@@ -2297,20 +2125,6 @@ impl Render for MultiWorkspace {
                             this.focus_sidebar(window, cx);
                         },
                     ))
-                    .on_action(cx.listener(
-                        |this: &mut Self, action: &ToggleThreadSwitcher, window, cx| {
-                            if let Some(sidebar) = &this.sidebar {
-                                sidebar.toggle_thread_switcher(action.select_last, window, cx);
-                            }
-                        },
-                    ))
-                    .on_action(
-                        cx.listener(|this: &mut Self, _: &ImportThreads, window, cx| {
-                            if let Some(sidebar) = &this.sidebar {
-                                sidebar.import_threads(window, cx);
-                            }
-                        }),
-                    )
                     .on_action(cx.listener(|this: &mut Self, _: &NextProject, window, cx| {
                         if let Some(sidebar) = &this.sidebar {
                             sidebar.cycle_project(true, window, cx);
@@ -2333,18 +2147,6 @@ impl Render for MultiWorkspace {
                         cx.listener(|this: &mut Self, _: &MoveProjectDown, _window, cx| {
                             let key = this.project_group_key_for_workspace(this.workspace(), cx);
                             this.move_project_group_down(&key, cx);
-                        }),
-                    )
-                    .on_action(cx.listener(|this: &mut Self, _: &NextThread, window, cx| {
-                        if let Some(sidebar) = &this.sidebar {
-                            sidebar.cycle_thread(true, window, cx);
-                        }
-                    }))
-                    .on_action(
-                        cx.listener(|this: &mut Self, _: &PreviousThread, window, cx| {
-                            if let Some(sidebar) = &this.sidebar {
-                                sidebar.cycle_thread(false, window, cx);
-                            }
                         }),
                     )
                     .when(self.project_group_keys().len() >= 2, |el| {

@@ -506,48 +506,6 @@ async fn test_log_store_does_not_retain_language_servers(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-async fn test_log_store_removes_unavailable_copilot_server(cx: &mut TestAppContext) {
-    init_test(cx);
-
-    let fs = FakeFs::new(cx.background_executor.clone());
-    fs.insert_tree(path!("/the-root"), json!({ "test.rs": "" }))
-        .await;
-    let project = Project::test(fs, [path!("/the-root").as_ref()], cx).await;
-    let server_id = LanguageServerId(100);
-    let server_kind = LanguageServerKind::Supplementary {
-        project: project.downgrade(),
-    };
-    let server_key = LanguageServerLogKey::new(server_kind, server_id);
-    let log_store = cx.new(|cx| LogStore::new(false, cx));
-    log_store.update(cx, |log_store, cx| log_store.add_project(&project, cx));
-
-    let (server, _fake_server) = lsp::FakeLanguageServer::new(
-        server_id,
-        lsp::LanguageServerBinary {
-            path: "path/to/copilot-language-server".into(),
-            arguments: Vec::new(),
-            env: None,
-        },
-        "copilot".to_string(),
-        Default::default(),
-        &mut cx.to_async(),
-    );
-    log_store.update(cx, |log_store, cx| {
-        log_store.sync_copilot_for_project(&project.downgrade(), Some(Arc::new(server)), cx);
-    });
-    assert!(log_store.read_with(cx, |log_store, _| {
-        log_store.language_servers.contains_key(&server_key)
-    }));
-
-    log_store.update(cx, |log_store, cx| {
-        log_store.sync_copilot_for_project(&project.downgrade(), None, cx);
-    });
-    assert!(!log_store.read_with(cx, |log_store, _| {
-        log_store.language_servers.contains_key(&server_key)
-    }));
-}
-
-#[gpui::test]
 async fn test_local_views_and_downstream_peers_own_rpc_streams_independently(
     cx: &mut TestAppContext,
 ) {
@@ -802,7 +760,7 @@ async fn test_lsp_log_view(cx: &mut TestAppContext) {
     fs.insert_tree(
         path!("/the-root"),
         json!({
-            "test.rs": "",
+            "test.rs": "missing();",
             "package.json": "",
         }),
     )
@@ -842,7 +800,7 @@ async fn test_lsp_log_view(cx: &mut TestAppContext) {
         .unwrap();
 
     let mut language_server = fake_rust_servers.next().await.unwrap();
-    language_server
+    let opened = language_server
         .receive_notification::<lsp::notification::DidOpenTextDocument>()
         .await;
     let server_key = LanguageServerLogKey::new(
@@ -892,6 +850,34 @@ async fn test_lsp_log_view(cx: &mut TestAppContext) {
             }]
         );
         assert_eq!(view.editor.read(cx).text(cx), "hello from the server\n");
+    });
+
+    language_server.notify::<lsp::notification::LogMessage>(lsp::LogMessageParams {
+        message: "server error".into(),
+        typ: lsp::MessageType::ERROR,
+    });
+    language_server.notify::<lsp::notification::PublishDiagnostics>(
+        lsp::PublishDiagnosticsParams {
+            uri: opened.text_document.uri,
+            version: None,
+            diagnostics: vec![lsp::Diagnostic {
+                range: lsp::Range::new(lsp::Position::new(0, 0), lsp::Position::new(0, 7)),
+                severity: Some(lsp::DiagnosticSeverity::ERROR),
+                message: lsp::DiagnosticMessage::from("missing item"),
+                ..Default::default()
+            }],
+        },
+    );
+    cx.run_until_parked();
+    log_view.read_with(&cx, |view, cx| {
+        assert_eq!(
+            view.editor.read(cx).text(cx),
+            "hello from the server\nserver error\n"
+        );
+        assert_eq!(
+            project.read(cx).diagnostic_summary(false, cx).error_count,
+            1
+        );
     });
 
     log_view.update_in(&mut cx, |view, window, cx| {

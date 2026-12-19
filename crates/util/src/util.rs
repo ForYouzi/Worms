@@ -350,6 +350,22 @@ pub fn get_shell_safe_zed_path(shell_kind: shell::ShellKind) -> anyhow::Result<S
         .context("Failed to shell-escape Zed executable path.")
 }
 
+fn cli_locations() -> Result<&'static [&'static str]> {
+    Ok(if cfg!(target_os = "macos") {
+        // On macOS, the zed executable and zed-cli are inside the app bundle,
+        // so here ./cli is for both installed and development builds.
+        &["./cli"]
+    } else if cfg!(target_os = "windows") {
+        // bin/ww.exe is for installed builds, ./cli.exe is for development builds.
+        &["bin/ww.exe", "./cli.exe"]
+    } else if cfg!(target_os = "linux") || cfg!(target_os = "freebsd") {
+        // bin is the standard, ./cli is for the target directory in development builds.
+        &["../bin/ww", "./cli"]
+    } else {
+        anyhow::bail!("unsupported platform for determining zed-cli path");
+    })
+}
+
 /// Returns a path for the zed cli executable, this function
 /// should be called from the zed executable, not zed-cli.
 pub fn get_zed_cli_path() -> Result<PathBuf> {
@@ -360,19 +376,7 @@ pub fn get_zed_cli_path() -> Result<PathBuf> {
         .parent()
         .context("Failed to determine parent directory of zed executable path.")?;
 
-    let possible_locations: &[&str] = if cfg!(target_os = "macos") {
-        // On macOS, the zed executable and zed-cli are inside the app bundle,
-        // so here ./cli is for both installed and development builds.
-        &["./cli"]
-    } else if cfg!(target_os = "windows") {
-        // bin/zed.exe is for installed builds, ./cli.exe is for development builds.
-        &["bin/zed.exe", "./cli.exe"]
-    } else if cfg!(target_os = "linux") || cfg!(target_os = "freebsd") {
-        // bin is the standard, ./cli is for the target directory in development builds.
-        &["../bin/zed", "./cli"]
-    } else {
-        anyhow::bail!("unsupported platform for determining zed-cli path");
-    };
+    let possible_locations = cli_locations()?;
 
     possible_locations
         .iter()
@@ -1016,6 +1020,18 @@ impl<O> From<anyhow::Result<O>> for ConnectionResult<O> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn test_cli_locations_use_worms_launcher() {
+        let locations = super::cli_locations().unwrap();
+        if cfg!(target_os = "macos") {
+            assert_eq!(locations, ["./cli"]);
+        } else if cfg!(target_os = "windows") {
+            assert_eq!(locations, ["bin/ww.exe", "./cli.exe"]);
+        } else {
+            assert_eq!(locations, ["../bin/ww", "./cli"]);
+        }
+    }
+
     use super::*;
 
     #[test]

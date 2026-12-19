@@ -7,7 +7,7 @@ pub mod tool_schema;
 pub mod util;
 
 use anyhow::{Context as _, Result, anyhow};
-use cloud_llm_client::CompletionRequestStatus;
+use cloud_api_types::CompletionRequestStatus;
 use http::StatusCode;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -890,6 +890,66 @@ impl ReasoningEffort {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_from_completion_request_status() {
+        let provider = LanguageModelProviderName::from(String::from("zed.dev"));
+        assert_eq!(
+            LanguageModelCompletionEvent::from_completion_request_status(
+                CompletionRequestStatus::Queued { position: 3 },
+                provider.clone(),
+            )
+            .unwrap(),
+            Some(LanguageModelCompletionEvent::Queued { position: 3 })
+        );
+        assert_eq!(
+            LanguageModelCompletionEvent::from_completion_request_status(
+                CompletionRequestStatus::Started,
+                provider.clone(),
+            )
+            .unwrap(),
+            Some(LanguageModelCompletionEvent::Started)
+        );
+        for status in [
+            CompletionRequestStatus::KeepAlive,
+            CompletionRequestStatus::Unknown,
+            CompletionRequestStatus::StreamEnded,
+        ] {
+            assert_eq!(
+                LanguageModelCompletionEvent::from_completion_request_status(
+                    status,
+                    provider.clone(),
+                )
+                .unwrap(),
+                None
+            );
+        }
+
+        let error = LanguageModelCompletionEvent::from_completion_request_status(
+            CompletionRequestStatus::Failed {
+                code: "upstream_http_error".into(),
+                message:
+                    r#"{"code":"upstream_http_error","message":"overloaded","upstream_status":503}"#
+                        .into(),
+                request_id: Default::default(),
+                retry_after: Some(2.5),
+            },
+            provider.clone(),
+        )
+        .unwrap_err();
+        match error {
+            LanguageModelCompletionError::ProviderRejection {
+                provider: rejected_provider,
+                retry_after,
+                category: ProviderErrorCategory::Overloaded,
+                ..
+            } => {
+                assert_eq!(rejected_provider, provider);
+                assert_eq!(retry_after, Some(Duration::from_secs_f64(2.5)));
+            }
+            _ => panic!("Expected Overloaded rejection, got: {error:?}"),
+        }
+    }
 
     #[test]
     fn test_from_cloud_failure_with_upstream_http_error() {

@@ -31,7 +31,69 @@ use walkdir::WalkDir;
 
 use std::io::IsTerminal;
 
-const URL_PREFIX: [&'static str; 5] = ["zed://", "http://", "https://", "file://", "ssh://"];
+const URL_PREFIX: [&'static str; 5] = ["worms://", "http://", "https://", "file://", "ssh://"];
+
+/// Release builds set `RELEASE_VERSION`; development builds report the package version.
+const VERSION: &str = match option_env!("RELEASE_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
+#[cfg(any(target_os = "linux", target_os = "freebsd", test))]
+const LINUX_EDITOR_LOCATIONS: [&str; 2] = ["../libexec/worms-editor", "./worms"];
+#[cfg(any(target_os = "linux", target_os = "freebsd", test))]
+const LINUX_EDITOR_NAMES: [&str; 2] = ["worms-editor", "worms"];
+#[cfg(any(target_os = "windows", test))]
+const WINDOWS_EDITOR_LOCATIONS: [&str; 2] = ["../Worms.exe", "./worms.exe"];
+#[cfg(any(target_os = "windows", test))]
+const WINDOWS_EDITOR_NAMES: [&str; 2] = ["Worms.exe", "worms.exe"];
+
+/// Resolves `path` and accepts it only if the resolved file has one of `editor_names`,
+/// so a link or override pointing at another editor is rejected.
+fn worms_editor_path(path: &Path, editor_names: &[&str]) -> Result<PathBuf> {
+    let editor_path = path
+        .canonicalize()
+        .with_context(|| format!("resolving {path:?}"))?;
+    let file_name = editor_path
+        .file_name()
+        .and_then(OsStr::to_str)
+        .unwrap_or_default();
+    let has_editor_name = editor_names.iter().any(|editor_name| {
+        // Windows file names are case-insensitive.
+        if cfg!(windows) {
+            file_name.eq_ignore_ascii_case(editor_name)
+        } else {
+            file_name == *editor_name
+        }
+    });
+    anyhow::ensure!(
+        editor_path.is_file() && has_editor_name,
+        "{editor_path:?} is not a Worms editor: expected a file named {}",
+        editor_names.join(" or ")
+    );
+    Ok(editor_path)
+}
+
+fn locate_worms_editor(
+    cli_path: &Path,
+    possible_locations: &[&str],
+    editor_names: &[&str],
+) -> Result<PathBuf> {
+    let directory = cli_path.parent().context("no parent path for cli")?;
+    possible_locations
+        .iter()
+        .find_map(|location| {
+            worms_editor_path(&directory.join(location), editor_names)
+                .ok()
+                .filter(|path| path != cli_path)
+        })
+        .with_context(|| {
+            format!(
+                "could not find a Worms editor at any of: {}",
+                possible_locations.join(", ")
+            )
+        })
+}
 
 struct Detect;
 
@@ -48,21 +110,25 @@ trait InstalledApp {
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "zed",
+    name = "ww",
     disable_version_flag = true,
-    before_help = "The Zed CLI binary.
-This CLI is a separate binary that invokes Zed.
+    before_help = "The Worms command-line launcher.
+This launcher is a separate binary that invokes Worms.
 
 Examples:
-    `zed`
-          Simply opens Zed
-    `zed --foreground`
+    `ww`
+          Simply opens Worms
+    `ww .`
+          Open the current folder in Worms
+    `ww --foreground`
           Runs in foreground (shows all logs)
-    `zed path-to-your-project`
-          Open your project in Zed
-    `zed -n path-to-file `
+    `ww path-to-your-project`
+          Open your project in Worms
+    `ww path-to-file:12`
+          Open a file at line 12
+    `ww -n path-to-file `
           Open file/folder in a new window",
-    after_help = "To read from stdin, append '-', e.g. 'ps axf | zed -'"
+    after_help = "To read from stdin, append '-', e.g. 'ps axf | ww -'"
 )]
 struct Args {
     /// Wait for all of the given paths to be opened/closed before exiting.
@@ -79,7 +145,7 @@ struct Args {
     /// Reuse an existing window, replacing its workspace
     #[arg(short, long, overrides_with_all = ["add", "new", "existing", "classic"], hide = true)]
     reuse: bool,
-    /// Open in existing Zed window
+    /// Open in existing Worms window
     #[arg(short = 'e', long = "existing", overrides_with_all = ["add", "new", "reuse", "classic"])]
     existing: bool,
     /// Use the classic open behavior: new window for directories, reuse for files
@@ -87,33 +153,33 @@ struct Args {
     classic: bool,
     /// Sets a custom directory for all user data (e.g., database, extensions, logs).
     /// This overrides the default platform-specific data directory location:
-    #[cfg_attr(target_os = "macos", doc = "`~/Library/Application Support/Zed`.")]
-    #[cfg_attr(target_os = "windows", doc = "`%LOCALAPPDATA%\\Zed`.")]
+    #[cfg_attr(target_os = "macos", doc = "`~/Library/Application Support/Worms`.")]
+    #[cfg_attr(target_os = "windows", doc = "`%LOCALAPPDATA%\\Worms`.")]
     #[cfg_attr(
         not(any(target_os = "windows", target_os = "macos")),
-        doc = "`$XDG_DATA_HOME/zed`."
+        doc = "`$XDG_DATA_HOME/worms`."
     )]
     #[arg(long, value_name = "DIR", value_hint = clap::ValueHint::DirPath)]
     user_data_dir: Option<String>,
-    /// The paths to open in Zed (space-separated).
+    /// The paths to open in Worms (space-separated).
     ///
     /// Use `path:line:column` syntax to open a file at the given line and column.
     #[arg(trailing_var_arg = true, value_hint = clap::ValueHint::AnyPath)]
     paths_with_position: Vec<String>,
-    /// Print Zed's version and the app path.
+    /// Print the Worms version and the app path.
     #[arg(short, long)]
     version: bool,
-    /// Run zed in the foreground (useful for debugging)
+    /// Run Worms in the foreground (useful for debugging)
     #[arg(long)]
     foreground: bool,
-    /// Custom path to Zed.app or the zed binary
+    /// Custom path to Worms.app or the worms binary
     #[arg(long)]
-    zed: Option<PathBuf>,
-    /// Run zed in dev-server mode
+    worms: Option<PathBuf>,
+    /// Run Worms in dev-server mode
     #[arg(long)]
     dev_server_token: Option<String>,
     /// The username and WSL distribution to use when opening paths. If not specified,
-    /// Zed will attempt to open the paths directly.
+    /// Worms will attempt to open the paths directly.
     ///
     /// The username is optional, and if not specified, the default user for the distribution
     /// will be used.
@@ -124,11 +190,11 @@ struct Args {
     #[cfg(target_os = "windows")]
     #[arg(long, value_name = "USER@DISTRO")]
     wsl: Option<String>,
-    /// Not supported in Zed CLI, only supported on Zed binary
+    /// Not supported in the ww launcher, only supported on the Worms binary
     /// Will attempt to give the correct command to run
     #[arg(long)]
     system_specs: bool,
-    /// Print a JSON snapshot of the running Zed's GPUI and platform state
+    /// Print a JSON snapshot of the running Worms GPUI and platform state
     /// (windows, displays, frame scheduling, cursor), for debugging.
     #[arg(long)]
     debug_state: bool,
@@ -142,16 +208,9 @@ struct Args {
     /// When directories are provided, recurses into them and shows all changed files in a single multi-diff view.
     #[arg(long, action = clap::ArgAction::Append, num_args = 2, value_names = ["OLD_PATH", "NEW_PATH"], value_hint = clap::ValueHint::AnyPath)]
     diff: Vec<String>,
-    /// Generate shell completions for Zed
+    /// Generate shell completions for ww
     #[arg(long, value_names = ["SHELL"])]
     completions: Option<Shell>,
-    /// Uninstall Zed from user system
-    #[cfg(all(
-        any(target_os = "linux", target_os = "macos"),
-        not(feature = "no-bundled-uninstall")
-    ))]
-    #[arg(long)]
-    uninstall: bool,
 
     /// Used for SSH/Git password authentication, to remove the need for netcat as a dependency,
     /// by having Zed act like netcat communicating over a Unix socket.
@@ -384,6 +443,194 @@ mod tests {
         .unwrap();
         assert_eq!(result, expected);
     }
+
+    #[test]
+    fn worms_launcher_accepts_ww_dot_spaced_paths_and_line_numbers() {
+        assert_eq!(Args::command().get_name(), "ww");
+
+        let args = Args::try_parse_from(["ww"]).unwrap();
+        assert!(args.paths_with_position.is_empty());
+
+        let args =
+            Args::try_parse_from(["ww", ".", "notes dir/todo list.md:12", "src/main.rs:40:2"])
+                .unwrap();
+        assert_eq!(
+            args.paths_with_position,
+            [".", "notes dir/todo list.md:12", "src/main.rs:40:2"]
+        );
+    }
+
+    #[test]
+    fn worms_launcher_resolves_dot_and_spaced_path_with_line_number() {
+        let temp_tree = TempTree::new(json!({
+            "notes dir": {
+                "todo list.md": "",
+            },
+        }));
+
+        let result = with_cwd(temp_tree.path(), || parse_path_with_position(".")).unwrap();
+        assert_path_eq!(result, temp_tree.path().to_string_lossy().to_string());
+
+        let result = with_cwd(temp_tree.path(), || {
+            parse_path_with_position(path!("notes dir/todo list.md:12"))
+        })
+        .unwrap();
+        let parsed = PathWithPosition::parse_str(&result);
+        assert_path_eq!(
+            parsed.path,
+            temp_tree.path().join("notes dir").join("todo list.md")
+        );
+        assert_eq!(parsed.row, Some(12));
+    }
+
+    #[test]
+    fn worms_launcher_rejects_removed_zed_options() {
+        assert_eq!(
+            Args::try_parse_from(["ww", "--uninstall"])
+                .unwrap_err()
+                .kind(),
+            clap::error::ErrorKind::UnknownArgument
+        );
+        assert_eq!(
+            Args::try_parse_from(["ww", "--zed", "/Applications/Zed.app"])
+                .unwrap_err()
+                .kind(),
+            clap::error::ErrorKind::UnknownArgument
+        );
+
+        let args = Args::try_parse_from(["ww", "--worms", "/Applications/Worms.app", "."]).unwrap();
+        assert_eq!(args.worms, Some(PathBuf::from("/Applications/Worms.app")));
+        assert_eq!(args.paths_with_position, ["."]);
+    }
+
+    // Verbatim Windows temp paths do not resolve `..`, so the layouts are checked on Unix.
+    #[cfg(not(windows))]
+    #[test]
+    fn worms_launcher_finds_packaged_and_dev_editors() {
+        let temp_tree = TempTree::new(json!({
+            "linux": { "bin": { "ww": "" }, "libexec": { "worms-editor": "" } },
+            "windows": { "Worms": { "Worms.exe": "", "bin": { "ww.exe": "" } } },
+            "target": { "cli": "", "worms": "", "cli.exe": "", "worms.exe": "" },
+        }));
+        let root = temp_tree.path();
+        let linux_editor = root.join("linux/libexec/worms-editor");
+
+        assert_eq!(
+            locate_worms_editor(
+                &root.join("linux/bin/ww"),
+                &LINUX_EDITOR_LOCATIONS,
+                &LINUX_EDITOR_NAMES
+            )
+            .unwrap(),
+            linux_editor
+        );
+        assert_eq!(
+            locate_worms_editor(
+                &root.join("target/cli"),
+                &LINUX_EDITOR_LOCATIONS,
+                &LINUX_EDITOR_NAMES
+            )
+            .unwrap(),
+            root.join("target/worms")
+        );
+        assert_eq!(
+            locate_worms_editor(
+                &root.join("windows/Worms/bin/ww.exe"),
+                &WINDOWS_EDITOR_LOCATIONS,
+                &WINDOWS_EDITOR_NAMES
+            )
+            .unwrap(),
+            root.join("windows/Worms/Worms.exe")
+        );
+        assert_eq!(
+            locate_worms_editor(
+                &root.join("target/cli.exe"),
+                &WINDOWS_EDITOR_LOCATIONS,
+                &WINDOWS_EDITOR_NAMES
+            )
+            .unwrap(),
+            root.join("target/worms.exe")
+        );
+        assert_eq!(
+            worms_editor_path(&linux_editor, &LINUX_EDITOR_NAMES).unwrap(),
+            linux_editor
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn worms_launcher_rejects_editor_decoys() {
+        use std::os::unix::fs::symlink;
+
+        let temp_tree = TempTree::new(json!({
+            "zed": { "zed-editor": "", "zed": "", "Zed.exe": "" },
+            "linux": { "bin": { "ww": "" }, "libexec": {} },
+            "target": { "cli": "", "cli.exe": "" },
+            "windows": { "Worms": { "bin": { "ww.exe": "" } } },
+            "folder": { "worms": {} },
+        }));
+        let root = temp_tree.path();
+        symlink(
+            root.join("zed/zed-editor"),
+            root.join("linux/libexec/worms-editor"),
+        )
+        .unwrap();
+        symlink(root.join("zed/zed"), root.join("target/worms")).unwrap();
+        symlink(root.join("zed/Zed.exe"), root.join("target/worms.exe")).unwrap();
+        symlink(
+            root.join("zed/Zed.exe"),
+            root.join("windows/Worms/Worms.exe"),
+        )
+        .unwrap();
+
+        for cli_path in ["linux/bin/ww", "target/cli"] {
+            assert!(
+                locate_worms_editor(
+                    &root.join(cli_path),
+                    &LINUX_EDITOR_LOCATIONS,
+                    &LINUX_EDITOR_NAMES
+                )
+                .is_err()
+            );
+        }
+        for cli_path in ["windows/Worms/bin/ww.exe", "target/cli.exe"] {
+            assert!(
+                locate_worms_editor(
+                    &root.join(cli_path),
+                    &WINDOWS_EDITOR_LOCATIONS,
+                    &WINDOWS_EDITOR_NAMES
+                )
+                .is_err()
+            );
+        }
+        for decoy in [
+            "zed/zed-editor",
+            "zed/zed",
+            "zed/Zed.exe",
+            "linux/libexec/worms-editor",
+            "target/worms",
+            "target/worms.exe",
+            "windows/Worms/Worms.exe",
+            "folder/worms",
+            "missing/worms",
+        ] {
+            assert!(worms_editor_path(&root.join(decoy), &LINUX_EDITOR_NAMES).is_err());
+            assert!(worms_editor_path(&root.join(decoy), &WINDOWS_EDITOR_NAMES).is_err());
+        }
+    }
+
+    #[test]
+    fn worms_launcher_reports_product_version() {
+        assert_eq!(VERSION, "0.0.1");
+    }
+
+    #[test]
+    fn worms_launcher_forwards_worms_urls_but_not_zed_urls() {
+        let is_url = |argument: &str| URL_PREFIX.iter().any(|prefix| argument.starts_with(prefix));
+        assert!(is_url("worms://settings"));
+        assert!(!is_url("zed://settings"));
+        assert!(!is_url("zed-cli://server"));
+    }
 }
 
 fn parse_path_in_wsl(source: &str, wsl: &str) -> Result<String> {
@@ -445,24 +692,6 @@ fn run() -> Result<()> {
     #[cfg(unix)]
     util::prevent_root_execution();
 
-    // Exit flatpak sandbox if needed
-    #[cfg(target_os = "linux")]
-    {
-        flatpak::try_restart_to_host();
-        flatpak::ld_extra_libs();
-    }
-
-    // Intercept version designators
-    #[cfg(target_os = "macos")]
-    if let Some(channel) = std::env::args().nth(1).filter(|arg| arg.starts_with("--")) {
-        // When the first argument is a name of a release channel, we're going to spawn off the CLI of that version, with trailing args passed along.
-        use std::str::FromStr as _;
-
-        if let Ok(channel) = release_channel::ReleaseChannel::from_str(&channel[2..]) {
-            return mac_os::spawn_channel_cli(channel, std::env::args().skip(2).collect());
-        }
-    }
-
     // Must happen before clap — SSH invokes cli.exe directly as SSH_ASKPASS
     // and passes the socket path via env var to avoid argument parsing.
     if let Ok(socket) = std::env::var("ZED_ASKPASS_SOCKET") {
@@ -472,7 +701,7 @@ fn run() -> Result<()> {
 
     let args = Args::parse();
 
-    // `zed --askpass` Makes zed operate in nc/netcat mode for use with askpass
+    // `ww --askpass` Makes the launcher operate in nc/netcat mode for use with askpass
     if let Some(socket) = &args.askpass {
         askpass::main(socket);
         return Ok(());
@@ -484,10 +713,7 @@ fn run() -> Result<()> {
         paths::set_custom_data_dir(dir);
     }
 
-    #[cfg(target_os = "linux")]
-    let args = flatpak::set_bin_if_no_escape(args);
-
-    let app = Detect::detect(args.zed.as_deref()).context("Bundle detection")?;
+    let app = Detect::detect(args.worms.as_deref()).context("Bundle detection")?;
 
     if let Some(shell) = &args.completions {
         let file_path = std::env::current_exe()?;
@@ -511,39 +737,16 @@ fn run() -> Result<()> {
     if args.system_specs {
         let path = app.path();
         let msg = [
-            "The `--system-specs` argument is not supported in the Zed CLI, only on Zed binary.",
+            "The `--system-specs` argument is not supported in the ww launcher, only on the Worms binary.",
             "To retrieve the system specs on the command line, run the following command:",
             &format!("{} --system-specs", path.display()),
         ];
         anyhow::bail!(msg.join("\n"));
     }
 
-    #[cfg(all(
-        any(target_os = "linux", target_os = "macos"),
-        not(feature = "no-bundled-uninstall")
-    ))]
-    if args.uninstall {
-        static UNINSTALL_SCRIPT: &[u8] = include_bytes!("../../../script/uninstall.sh");
-
-        let tmp_dir = tempfile::tempdir()?;
-        let script_path = tmp_dir.path().join("uninstall.sh");
-        fs::write(&script_path, UNINSTALL_SCRIPT)?;
-
-        use std::os::unix::fs::PermissionsExt as _;
-        fs::set_permissions(&script_path, fs::Permissions::from_mode(0o755))?;
-
-        let status = std::process::Command::new("sh")
-            .arg(&script_path)
-            .env("ZED_CHANNEL", &*release_channel::RELEASE_CHANNEL_NAME)
-            .status()
-            .context("Failed to execute uninstall script")?;
-
-        std::process::exit(status.code().unwrap_or(1));
-    }
-
     let (server, server_name) =
-        IpcOneShotServer::<IpcHandshake>::new().context("Handshake before Zed spawn")?;
-    let url = format!("zed-cli://{server_name}");
+        IpcOneShotServer::<IpcHandshake>::new().context("Handshake before Worms spawn")?;
+    let url = format!("{}{server_name}", cli::CLI_URL_PREFIX);
 
     let open_behavior = if args.new {
         cli::OpenBehavior::AlwaysNew
@@ -669,7 +872,7 @@ fn run() -> Result<()> {
             let exit_status = exit_status.clone();
             let user_data_dir_for_thread = user_data_dir.clone();
             move || {
-                let (_, handshake) = server.accept().context("Handshake after Zed spawn")?;
+                let (_, handshake) = server.accept().context("Handshake after Worms spawn")?;
                 let (tx, rx) = (handshake.requests, handshake.responses);
 
                 #[cfg(target_os = "windows")]
@@ -805,7 +1008,7 @@ fn anonymous_fd(path: &str) -> Option<fs::File> {
 }
 
 /// Shows an interactive prompt asking the user to choose the default open
-/// behavior for `zed <path>`. Returns `None` if the prompt cannot be shown
+/// behavior for `ww <path>`. Returns `None` if the prompt cannot be shown
 /// (e.g. stdin is not a terminal) or the user cancels.
 fn prompt_open_behavior() -> Option<cli::CliBehaviorSetting> {
     if !std::io::stdin().is_terminal() {
@@ -815,16 +1018,16 @@ fn prompt_open_behavior() -> Option<cli::CliBehaviorSetting> {
     let blue = console::Style::new().blue();
     let items = [
         format!(
-            "Add to existing Zed window ({})",
-            blue.apply_to("zed --existing")
+            "Add to existing Worms window ({})",
+            blue.apply_to("ww --existing")
         ),
-        format!("Open a new window ({})", blue.apply_to("zed --classic")),
+        format!("Open a new window ({})", blue.apply_to("ww --classic")),
     ];
 
     let prompt = format!(
         "Configure default behavior for {}\n{}",
-        blue.apply_to("zed <path>"),
-        console::style("You can change this later in Zed settings"),
+        blue.apply_to("ww <path>"),
+        console::style("You can change this later in Worms settings"),
     );
 
     let selection = dialoguer::Select::new()
@@ -852,7 +1055,7 @@ mod linux {
         process::{self, ExitStatus},
     };
 
-    use anyhow::{Context as _, anyhow};
+    use anyhow::anyhow;
     use cli::FORCE_CLI_MODE_ENV_VAR_NAME;
     use fork::Fork;
 
@@ -863,21 +1066,13 @@ mod linux {
     impl Detect {
         pub fn detect(path: Option<&Path>) -> anyhow::Result<impl InstalledApp> {
             let path = if let Some(path) = path {
-                path.to_path_buf().canonicalize()?
+                crate::worms_editor_path(path, &crate::LINUX_EDITOR_NAMES)?
             } else {
-                let cli = env::current_exe()?;
-                let dir = cli.parent().context("no parent path for cli")?;
-
-                // libexec is the standard, lib/zed is for Arch (and other non-libexec distros),
-                // ./zed is for the target directory in development builds.
-                let possible_locations =
-                    ["../libexec/zed-editor", "../lib/zed/zed-editor", "./zed"];
-                possible_locations
-                    .iter()
-                    .find_map(|p| dir.join(p).canonicalize().ok().filter(|path| path != &cli))
-                    .with_context(|| {
-                        format!("could not find any of: {}", possible_locations.join(", "))
-                    })?
+                crate::locate_worms_editor(
+                    &env::current_exe()?,
+                    &crate::LINUX_EDITOR_LOCATIONS,
+                    &crate::LINUX_EDITOR_NAMES,
+                )?
             };
 
             Ok(App(path))
@@ -887,13 +1082,8 @@ mod linux {
     impl InstalledApp for App {
         fn zed_version_string(&self) -> String {
             format!(
-                "Zed {}{}{} – {}",
-                if *release_channel::RELEASE_CHANNEL_NAME == "stable" {
-                    "".to_string()
-                } else {
-                    format!("{} ", *release_channel::RELEASE_CHANNEL_NAME)
-                },
-                option_env!("RELEASE_VERSION").unwrap_or_default(),
+                "Worms {}{} – {}",
+                crate::VERSION,
                 match option_env!("ZED_COMMIT_SHA") {
                     Some(commit_sha) => format!(" {commit_sha} "),
                     None => "".to_string(),
@@ -907,9 +1097,8 @@ mod linux {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| paths::data_dir().clone());
 
-            let sock_path = data_dir.join(format!(
-                "zed-{}.sock",
-                *release_channel::RELEASE_CHANNEL_NAME
+            let sock_path = data_dir.join(cli::socket_file_name(
+                &release_channel::RELEASE_CHANNEL_NAME,
             ));
             let sock = UnixDatagram::unbound()?;
             if sock.connect(&sock_path).is_err() {
@@ -974,146 +1163,8 @@ mod linux {
     }
 }
 
-#[cfg(target_os = "linux")]
-mod flatpak {
-    use std::ffi::OsString;
-    use std::path::{Path, PathBuf};
-    use std::process::Command;
-    use std::{env, process};
-
-    const EXTRA_LIB_ENV_NAME: &str = "ZED_FLATPAK_LIB_PATH";
-    const NO_ESCAPE_ENV_NAME: &str = "ZED_FLATPAK_NO_ESCAPE";
-
-    fn restart_cli_args(flatpak_dir: &Path, invocation_args: &[OsString]) -> Vec<OsString> {
-        let mut args = Vec::with_capacity(invocation_args.len() + 2);
-
-        if !invocation_args.iter().any(|arg| arg == "--zed") {
-            // Positional paths consume all following arguments, so launcher options must precede them.
-            args.push("--zed".into());
-            args.push(flatpak_dir.join("libexec").join("zed-editor").into());
-        }
-
-        args.extend_from_slice(invocation_args);
-        args
-    }
-
-    /// Adds bundled libraries to LD_LIBRARY_PATH if running under flatpak
-    pub fn ld_extra_libs() {
-        let mut paths = if let Ok(paths) = env::var("LD_LIBRARY_PATH") {
-            env::split_paths(&paths).collect()
-        } else {
-            Vec::new()
-        };
-
-        if let Ok(extra_path) = env::var(EXTRA_LIB_ENV_NAME) {
-            paths.push(extra_path.into());
-        }
-
-        unsafe { env::set_var("LD_LIBRARY_PATH", env::join_paths(paths).unwrap()) };
-    }
-
-    /// Restarts outside of the sandbox if currently running within it
-    pub fn try_restart_to_host() {
-        if let Some(flatpak_dir) = get_flatpak_dir() {
-            let mut args = vec!["/usr/bin/flatpak-spawn".into(), "--host".into()];
-            args.append(&mut get_xdg_env_args());
-            args.push("--env=ZED_UPDATE_EXPLANATION=Please use flatpak to update zed".into());
-            args.push(
-                format!(
-                    "--env={EXTRA_LIB_ENV_NAME}={}",
-                    flatpak_dir.join("lib").to_str().unwrap()
-                )
-                .into(),
-            );
-            args.push(flatpak_dir.join("bin").join("zed").into());
-
-            let invocation_args = env::args_os().skip(1).collect::<Vec<_>>();
-            args.extend(restart_cli_args(&flatpak_dir, &invocation_args));
-
-            let error = exec::execvp("/usr/bin/flatpak-spawn", args);
-            eprintln!("failed restart cli on host: {:?}", error);
-            process::exit(1);
-        }
-    }
-
-    pub fn set_bin_if_no_escape(mut args: super::Args) -> super::Args {
-        if env::var(NO_ESCAPE_ENV_NAME).is_ok()
-            && env::var("FLATPAK_ID").is_ok_and(|id| id.starts_with("dev.zed.Zed"))
-            && args.zed.is_none()
-        {
-            args.zed = Some("/app/libexec/zed-editor".into());
-            unsafe { env::set_var("ZED_UPDATE_EXPLANATION", "Please use flatpak to update zed") };
-        }
-        args
-    }
-
-    fn get_flatpak_dir() -> Option<PathBuf> {
-        if env::var(NO_ESCAPE_ENV_NAME).is_ok() {
-            return None;
-        }
-
-        if let Ok(flatpak_id) = env::var("FLATPAK_ID") {
-            if !flatpak_id.starts_with("dev.zed.Zed") {
-                return None;
-            }
-
-            let install_dir = Command::new("/usr/bin/flatpak-spawn")
-                .arg("--host")
-                .arg("flatpak")
-                .arg("info")
-                .arg("--show-location")
-                .arg(flatpak_id)
-                .output()
-                .unwrap();
-            let install_dir = PathBuf::from(String::from_utf8(install_dir.stdout).unwrap().trim());
-            Some(install_dir.join("files"))
-        } else {
-            None
-        }
-    }
-
-    fn get_xdg_env_args() -> Vec<OsString> {
-        let xdg_keys = [
-            "XDG_DATA_HOME",
-            "XDG_CONFIG_HOME",
-            "XDG_CACHE_HOME",
-            "XDG_STATE_HOME",
-        ];
-        env::vars()
-            .filter(|(key, _)| xdg_keys.contains(&key.as_str()))
-            .map(|(key, val)| format!("--env=FLATPAK_{}={}", key, val).into())
-            .collect()
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use clap::Parser as _;
-
-        use super::*;
-
-        #[test]
-        fn test_restart_cli_args() {
-            let flatpak_dir = Path::new("/flatpak");
-            let args = restart_cli_args(flatpak_dir, &["project".into()]);
-            let parsed =
-                crate::Args::try_parse_from(std::iter::once(OsString::from("zed")).chain(args))
-                    .unwrap();
-
-            assert_eq!(parsed.zed, Some(flatpak_dir.join("libexec/zed-editor")));
-            assert_eq!(parsed.paths_with_position, ["project"]);
-
-            let invocation_args = ["--zed".into(), "/custom/zed-editor".into()];
-            assert_eq!(
-                restart_cli_args(flatpak_dir, &invocation_args),
-                invocation_args
-            );
-        }
-    }
-}
-
 #[cfg(target_os = "windows")]
 mod windows {
-    use anyhow::Context;
     use release_channel::app_identifier;
     use util::ResultExt as _;
     use windows::{
@@ -1152,13 +1203,8 @@ mod windows {
     impl InstalledApp for App {
         fn zed_version_string(&self) -> String {
             format!(
-                "Zed {}{}{} – {}",
-                if *release_channel::RELEASE_CHANNEL_NAME == "stable" {
-                    "".to_string()
-                } else {
-                    format!("{} ", *release_channel::RELEASE_CHANNEL_NAME)
-                },
-                option_env!("RELEASE_VERSION").unwrap_or_default(),
+                "Worms {}{} – {}",
+                crate::VERSION,
                 match option_env!("ZED_COMMIT_SHA") {
                     Some(commit_sha) => format!(" {commit_sha} "),
                     None => "".to_string(),
@@ -1227,24 +1273,24 @@ mod windows {
     impl Detect {
         pub fn detect(path: Option<&Path>) -> anyhow::Result<impl InstalledApp> {
             let path = if let Some(path) = path {
-                path.to_path_buf().canonicalize()?
+                crate::worms_editor_path(path, &crate::WINDOWS_EDITOR_NAMES)?
             } else {
-                let cli = std::env::current_exe()?;
-                let dir = cli.parent().context("no parent path for cli")?;
-
-                // ../Zed.exe is the standard, lib/zed is for MSYS2, ./zed.exe is for the target
-                // directory in development builds.
-                let possible_locations = ["../Zed.exe", "../lib/zed/zed-editor.exe", "./zed.exe"];
-                possible_locations
-                    .iter()
-                    .find_map(|p| dir.join(p).canonicalize().ok().filter(|path| path != &cli))
-                    .context(format!(
-                        "could not find any of: {}",
-                        possible_locations.join(", ")
-                    ))?
+                crate::locate_worms_editor(
+                    &std::env::current_exe()?,
+                    &crate::WINDOWS_EDITOR_LOCATIONS,
+                    &crate::WINDOWS_EDITOR_NAMES,
+                )?
             };
 
             Ok(App(path))
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn worms_launcher_uses_worms_pipe_and_mutex_identity() {
+            assert!(release_channel::app_identifier().starts_with("Worms-Editor-"));
         }
     }
 }
@@ -1266,7 +1312,7 @@ mod mac_os {
         ffi::OsStr,
         fs, io,
         path::{Path, PathBuf},
-        process::{Command, ExitStatus},
+        process::ExitStatus,
         ptr,
     };
 
@@ -1276,6 +1322,8 @@ mod mac_os {
 
     #[derive(Debug, Deserialize)]
     struct InfoPlist {
+        #[serde(rename = "CFBundleExecutable")]
+        bundle_executable: String,
         #[serde(rename = "CFBundleShortVersionString")]
         bundle_short_version_string: String,
     }
@@ -1290,14 +1338,14 @@ mod mac_os {
         },
     }
 
-    fn locate_bundle() -> Result<PathBuf> {
-        let cli_path = std::env::current_exe()?.canonicalize()?;
-        let mut app_path = cli_path.clone();
+    /// Returns the Worms.app containing `cli_path`, or the sibling `worms` binary of a development build.
+    fn locate_bundle(cli_path: &Path) -> Result<PathBuf> {
+        let mut app_path = cli_path.to_path_buf();
         while app_path.extension() != Some(OsStr::new("app")) {
-            anyhow::ensure!(
-                app_path.pop(),
-                "cannot find app bundle containing {cli_path:?}"
-            );
+            if !app_path.pop() {
+                return crate::locate_worms_editor(cli_path, &["./worms"], &["worms"])
+                    .with_context(|| format!("cannot find Worms.app containing {cli_path:?}"));
+            }
         }
         Ok(app_path)
     }
@@ -1309,7 +1357,8 @@ mod mac_os {
                     .canonicalize()
                     .with_context(|| format!("Args bundle path {bundle_path:?} canonicalization"))?
             } else {
-                locate_bundle().context("bundle autodiscovery")?
+                let cli_path = std::env::current_exe()?.canonicalize()?;
+                locate_bundle(&cli_path).context("bundle autodiscovery")?
             };
 
             match bundle_path.extension().and_then(|ext| ext.to_str()) {
@@ -1319,13 +1368,19 @@ mod mac_os {
                         plist::from_file::<_, InfoPlist>(&plist_path).with_context(|| {
                             format!("Reading *.app bundle plist file at {plist_path:?}")
                         })?;
+                    anyhow::ensure!(
+                        plist.bundle_executable == "worms",
+                        "{bundle_path:?} is not a Worms app: expected CFBundleExecutable `worms`"
+                    );
+                    crate::worms_editor_path(&bundle_path.join("Contents/MacOS/worms"), &["worms"])
+                        .with_context(|| format!("{bundle_path:?} is not a Worms app"))?;
                     Ok(Bundle::App {
                         app_bundle: bundle_path,
                         plist,
                     })
                 }
                 _ => Ok(Bundle::LocalPath {
-                    executable: bundle_path,
+                    executable: crate::worms_editor_path(&bundle_path, &["worms"])?,
                 }),
             }
         }
@@ -1333,7 +1388,7 @@ mod mac_os {
 
     impl InstalledApp for Bundle {
         fn zed_version_string(&self) -> String {
-            format!("Zed {} – {}", self.version(), self.path().display(),)
+            format!("Worms {} – {}", self.version(), self.path().display(),)
         }
 
         fn launch(&self, url: String, user_data_dir: Option<&str>) -> anyhow::Result<()> {
@@ -1351,7 +1406,7 @@ mod mac_os {
                             kCFStringEncodingUTF8,
                             ptr::null(),
                         ));
-                        // equivalent to: open zed-cli:... -a /Applications/Zed\ Preview.app
+                        // equivalent to: open worms-cli:... -a /Applications/Worms.app
                         let urls_to_open =
                             CFArray::from_copyable(&[url_to_open.as_concrete_TypeRef()]);
                         LSOpenFromURLSpec(
@@ -1410,7 +1465,7 @@ mod mac_os {
             user_data_dir: Option<&str>,
         ) -> io::Result<ExitStatus> {
             let path = match self {
-                Bundle::App { app_bundle, .. } => app_bundle.join("Contents/MacOS/zed"),
+                Bundle::App { app_bundle, .. } => app_bundle.join("Contents/MacOS/worms"),
                 Bundle::LocalPath { executable, .. } => executable.clone(),
             };
 
@@ -1424,7 +1479,7 @@ mod mac_os {
 
         fn path(&self) -> PathBuf {
             match self {
-                Bundle::App { app_bundle, .. } => app_bundle.join("Contents/MacOS/zed"),
+                Bundle::App { app_bundle, .. } => app_bundle.join("Contents/MacOS/worms"),
                 Bundle::LocalPath { executable, .. } => executable.clone(),
             }
         }
@@ -1434,7 +1489,7 @@ mod mac_os {
         fn version(&self) -> String {
             match self {
                 Self::App { plist, .. } => plist.bundle_short_version_string.clone(),
-                Self::LocalPath { .. } => "<development>".to_string(),
+                Self::LocalPath { .. } => crate::VERSION.to_string(),
             }
         }
 
@@ -1446,29 +1501,112 @@ mod mac_os {
         }
     }
 
-    pub(super) fn spawn_channel_cli(
-        channel: release_channel::ReleaseChannel,
-        leftover_args: Vec<String>,
-    ) -> Result<()> {
-        use anyhow::bail;
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use serde_json::json;
+        use util::test::TempTree;
 
-        let app_path_prompt = format!(
-            "POSIX path of (path to application \"{}\")",
-            channel.display_name()
-        );
-        let app_path_output = Command::new("osascript")
-            .arg("-e")
-            .arg(&app_path_prompt)
-            .output()?;
-        if !app_path_output.status.success() {
-            bail!(
-                "Could not determine app path for {}",
-                channel.display_name()
+        fn info_plist(executable: &str) -> String {
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleExecutable</key><string>{executable}</string><key>CFBundleShortVersionString</key><string>0.0.1</string></dict></plist>"#
+            )
+        }
+
+        #[test]
+        fn worms_launcher_resolves_bundle_and_dev_sibling() {
+            let temp_tree = TempTree::new(json!({
+                "Worms Apps": {
+                    "Worms.app": {
+                        "Contents": {
+                            "Info.plist": info_plist("worms"),
+                            "MacOS": { "cli": "", "worms": "" },
+                        },
+                    },
+                },
+                "target": { "cli": "", "worms": "" },
+                "elsewhere": { "cli": "" },
+            }));
+            let root = temp_tree.path();
+            let bundle_path = root.join("Worms Apps").join("Worms.app");
+
+            assert_eq!(
+                locate_bundle(&bundle_path.join("Contents/MacOS/cli")).unwrap(),
+                bundle_path
+            );
+            let dev_sibling_path = root.join("target/worms");
+            assert_eq!(
+                locate_bundle(&root.join("target/cli")).unwrap(),
+                dev_sibling_path
+            );
+            assert!(locate_bundle(&root.join("elsewhere/cli")).is_err());
+
+            let app = Detect::detect(Some(&bundle_path)).unwrap();
+            assert_eq!(app.path(), bundle_path.join("Contents/MacOS/worms"));
+            assert_eq!(
+                app.zed_version_string(),
+                format!("Worms 0.0.1 – {}", bundle_path.display())
+            );
+
+            let app = Detect::detect(Some(&dev_sibling_path)).unwrap();
+            assert_eq!(app.path(), dev_sibling_path);
+            assert_eq!(
+                app.zed_version_string(),
+                format!("Worms 0.0.1 – {}", dev_sibling_path.display())
             );
         }
-        let app_path = String::from_utf8(app_path_output.stdout)?.trim().to_owned();
-        let cli_path = format!("{app_path}/Contents/MacOS/cli");
-        Command::new(cli_path).args(leftover_args).spawn()?;
-        Ok(())
+
+        #[test]
+        fn worms_launcher_rejects_zed_decoys() {
+            let temp_tree = TempTree::new(json!({
+                "Zed.app": {
+                    "Contents": {
+                        "Info.plist": info_plist("zed"),
+                        "MacOS": { "cli": "", "zed": "", "worms": "" },
+                    },
+                },
+                "Renamed.app": {
+                    "Contents": {
+                        "Info.plist": info_plist("worms"),
+                        "MacOS": { "cli": "", "zed": "" },
+                    },
+                },
+                "Linked.app": {
+                    "Contents": {
+                        "Info.plist": info_plist("worms"),
+                        "MacOS": { "cli": "", "zed": "" },
+                    },
+                },
+                "target": { "cli": "", "zed": "" },
+                "linked-target": { "cli": "", "zed": "" },
+            }));
+            let root = temp_tree.path();
+            let zed_bundle_path = root.join("Zed.app");
+            std::os::unix::fs::symlink(
+                root.join("Linked.app/Contents/MacOS/zed"),
+                root.join("Linked.app/Contents/MacOS/worms"),
+            )
+            .unwrap();
+            std::os::unix::fs::symlink(
+                root.join("linked-target/zed"),
+                root.join("linked-target/worms"),
+            )
+            .unwrap();
+
+            assert_eq!(
+                locate_bundle(&zed_bundle_path.join("Contents/MacOS/cli")).unwrap(),
+                zed_bundle_path
+            );
+            assert!(Detect::detect(Some(&zed_bundle_path)).is_err());
+            assert!(Detect::detect(Some(&root.join("Renamed.app"))).is_err());
+            assert!(Detect::detect(Some(&zed_bundle_path.join("Contents/MacOS/zed"))).is_err());
+            assert!(Detect::detect(Some(&root.join("target/zed"))).is_err());
+            assert!(locate_bundle(&root.join("target/cli")).is_err());
+            assert!(Detect::detect(Some(&root.join("Linked.app"))).is_err());
+            assert!(locate_bundle(&root.join("linked-target/cli")).is_err());
+            assert!(Detect::detect(Some(&root.join("linked-target/worms"))).is_err());
+        }
     }
 }

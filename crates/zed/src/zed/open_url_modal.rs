@@ -53,8 +53,11 @@ impl OpenUrlModal {
             return;
         }
 
-        // Handle zed:// URLs internally.
-        if url.starts_with("zed://") || url.starts_with("zed-cli://") {
+        // Handle zed:// and worms:// URLs internally.
+        if url.starts_with("zed://")
+            || url.starts_with("worms://")
+            || url.starts_with(cli::CLI_URL_PREFIX)
+        {
             OpenListener::global(cx).open(RawOpenRequest {
                 urls: vec![url],
                 ..Default::default()

@@ -35,6 +35,7 @@ pub struct Tab {
     selected: bool,
     position: TabPosition,
     close_side: TabCloseSide,
+    wrapped: bool,
     start_slot: Option<AnyElement>,
     end_slot: Option<AnyElement>,
     children: SmallVec<[AnyElement; 2]>,
@@ -50,6 +51,7 @@ impl Tab {
             selected: false,
             position: TabPosition::First,
             close_side: TabCloseSide::End,
+            wrapped: false,
             start_slot: None,
             end_slot: None,
             children: SmallVec::new(),
@@ -63,6 +65,16 @@ impl Tab {
 
     pub fn close_side(mut self, close_side: TabCloseSide) -> Self {
         self.close_side = close_side;
+        self
+    }
+
+    /// Styles the tab for a [`TabBar`](crate::TabBar) whose tabs wrap onto several rows.
+    ///
+    /// The [`TabPosition`] borders that open a single row under the selected tab
+    /// don't line up across rows, so wrapped tabs draw grid borders and mark the
+    /// selected tab with an accent instead.
+    pub fn wrapped(mut self, wrapped: bool) -> Self {
+        self.wrapped = wrapped;
         self
     }
 
@@ -109,7 +121,7 @@ impl ParentElement for Tab {
 impl RenderOnce for Tab {
     #[allow(refining_impl_trait)]
     fn render(self, _: &mut Window, cx: &mut App) -> Stateful<Div> {
-        let (text_color, tab_bg, _tab_hover_bg, _tab_active_bg) = match self.selected {
+        let (text_color, tab_bg, tab_hover_bg, _tab_active_bg) = match self.selected {
             false => (
                 cx.theme().colors().text_muted,
                 cx.theme().colors().tab_inactive_background,
@@ -145,24 +157,48 @@ impl RenderOnce for Tab {
             .h(Tab::container_height(cx))
             .bg(tab_bg)
             .border_color(cx.theme().colors().border)
-            .map(|this| match self.position {
-                TabPosition::First => {
-                    if self.selected {
-                        this.pl_px().border_r_1().pb_px()
-                    } else {
-                        this.pl_px().pr_px().border_b_1()
+            .map(|this| {
+                if self.wrapped {
+                    return this
+                        .relative()
+                        .max_w_full()
+                        .overflow_hidden()
+                        .border_r_1()
+                        .border_b_1()
+                        .hover(|style| style.bg(tab_hover_bg))
+                        .when(self.selected, |this| {
+                            this.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .w_full()
+                                    .h(px(2.))
+                                    .bg(cx.theme().colors().text_accent),
+                            )
+                        });
+                }
+                match self.position {
+                    TabPosition::First => {
+                        if self.selected {
+                            this.pl_px().border_r_1().pb_px()
+                        } else {
+                            this.pl_px().pr_px().border_b_1()
+                        }
+                    }
+                    TabPosition::Last => {
+                        if self.selected {
+                            this.border_l_1().border_r_1().pb_px()
+                        } else {
+                            this.pl_px().border_b_1().border_r_1()
+                        }
+                    }
+                    TabPosition::Middle(Ordering::Equal) => this.border_l_1().border_r_1().pb_px(),
+                    TabPosition::Middle(Ordering::Less) => this.border_l_1().pr_px().border_b_1(),
+                    TabPosition::Middle(Ordering::Greater) => {
+                        this.border_r_1().pl_px().border_b_1()
                     }
                 }
-                TabPosition::Last => {
-                    if self.selected {
-                        this.border_l_1().border_r_1().pb_px()
-                    } else {
-                        this.pl_px().border_b_1().border_r_1()
-                    }
-                }
-                TabPosition::Middle(Ordering::Equal) => this.border_l_1().border_r_1().pb_px(),
-                TabPosition::Middle(Ordering::Less) => this.border_l_1().pr_px().border_b_1(),
-                TabPosition::Middle(Ordering::Greater) => this.border_r_1().pl_px().border_b_1(),
             })
             .cursor_pointer()
             .child(

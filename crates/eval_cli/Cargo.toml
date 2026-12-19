@@ -19,7 +19,7 @@ agent-client-protocol.workspace = true
 agent_ui.workspace = true
 anyhow.workspace = true
 clap.workspace = true
-client.workspace = true
+client = { workspace = true, features = ["llm-token"] }
 ctrlc = { version = "3.5", features = ["termination"] }
 db.workspace = true
 debug_adapter_extension.workspace = true

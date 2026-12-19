@@ -15,7 +15,7 @@ pub const EDITORCONFIG_NAME: &str = ".editorconfig";
 /// and state directory paths.
 ///
 /// Forks should change this to avoid colliding with Zed's user data.
-pub const APP_NAME: &str = "Zed";
+pub const APP_NAME: &str = "Worms";
 
 /// Lowercased form of [`APP_NAME`], for use in XDG-style paths on
 /// Linux/FreeBSD and the macOS `~/.config` fallback.
@@ -53,16 +53,16 @@ static CUSTOM_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 /// The resolved data directory, combining custom override or platform defaults.
 /// This is set once and cached for subsequent calls.
-/// On macOS, this is `~/Library/Application Support/Zed`.
-/// On Linux/FreeBSD, this is `$XDG_DATA_HOME/zed`.
-/// On Windows, this is `%LOCALAPPDATA%\Zed`.
+/// On macOS, this is `~/Library/Application Support/Worms`.
+/// On Linux/FreeBSD, this is `$XDG_DATA_HOME/worms`.
+/// On Windows, this is `%LOCALAPPDATA%\Worms`.
 static CURRENT_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 /// The resolved config directory, combining custom override or platform defaults.
 /// This is set once and cached for subsequent calls.
-/// On macOS, this is `~/.config/zed`.
-/// On Linux/FreeBSD, this is `$XDG_CONFIG_HOME/zed`.
-/// On Windows, this is `%APPDATA%\Zed`.
+/// On macOS, this is `~/.config/worms`.
+/// On Linux/FreeBSD, this is `$XDG_CONFIG_HOME/worms`.
+/// On Windows, this is `%APPDATA%\Worms`.
 static CONFIG_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 /// Returns the relative path to the zed_server directory on the ssh host.
@@ -242,13 +242,13 @@ pub fn remote_server_state_dir() -> &'static PathBuf {
     REMOTE_SERVER_STATE.get_or_init(|| data_dir().join("server_state"))
 }
 
-/// Returns the path to the `Zed.log` file.
+/// Returns the path to the `Worms.log` file.
 pub fn log_file() -> &'static PathBuf {
     static LOG_FILE: OnceLock<PathBuf> = OnceLock::new();
     LOG_FILE.get_or_init(|| logs_dir().join(format!("{}.log", APP_NAME)))
 }
 
-/// Returns the path to the `Zed.log.old` file.
+/// Returns the path to the `Worms.log.old` file.
 pub fn old_log_file() -> &'static PathBuf {
     static OLD_LOG_FILE: OnceLock<PathBuf> = OnceLock::new();
     OLD_LOG_FILE.get_or_init(|| logs_dir().join(format!("{}.log.old", APP_NAME)))
@@ -556,4 +556,77 @@ pub fn global_gitignore_path() -> Option<PathBuf> {
     GLOBAL_GITIGNORE_PATH
         .get_or_init(::ignore::gitignore::gitconfig_excludes_path)
         .clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_worms_user_data_is_separate_from_zed() {
+        assert_eq!(APP_NAME, "Worms");
+        assert_eq!(APP_NAME_LOWERCASE, "worms");
+        assert_eq!(
+            log_file().file_name().and_then(|name| name.to_str()),
+            Some("Worms.log")
+        );
+        assert_eq!(
+            old_log_file().file_name().and_then(|name| name.to_str()),
+            Some("Worms.log.old")
+        );
+    }
+
+    #[test]
+    fn test_resolved_user_dirs_are_separate_from_zed() {
+        let is_xdg = cfg!(any(target_os = "linux", target_os = "freebsd"));
+        let config_name = if cfg!(target_os = "windows") {
+            APP_NAME
+        } else {
+            APP_NAME_LOWERCASE
+        };
+        let platform_name = if is_xdg { APP_NAME_LOWERCASE } else { APP_NAME };
+
+        for (label, dir, expected_name) in [
+            ("config", config_dir(), config_name),
+            ("data", data_dir(), platform_name),
+            ("state", state_dir(), platform_name),
+            ("cache", temp_dir(), platform_name),
+        ] {
+            assert_eq!(
+                dir.file_name().and_then(|name| name.to_str()),
+                Some(expected_name),
+                "{label} dir {dir:?}"
+            );
+        }
+
+        if cfg!(target_os = "macos") {
+            assert!(data_dir().ends_with("Library/Application Support/Worms"));
+            assert!(config_dir().ends_with(".config/worms"));
+            assert!(state_dir().ends_with(".local/state/Worms"));
+            assert!(logs_dir().ends_with("Library/Logs/Worms"));
+        } else {
+            assert_eq!(logs_dir(), &data_dir().join("logs"));
+        }
+        assert_eq!(log_file(), &logs_dir().join("Worms.log"));
+        assert_eq!(database_dir(), &data_dir().join("db"));
+        assert_eq!(settings_file(), &config_dir().join("settings.json"));
+        assert_eq!(extensions_dir(), &data_dir().join("extensions"));
+    }
+
+    #[test]
+    fn test_project_settings_keep_zed_folder_convention() {
+        assert_eq!(local_settings_folder_name(), ".zed");
+        assert_eq!(
+            local_settings_file_relative_path().as_unix_str(),
+            ".zed/settings.json"
+        );
+        assert_eq!(
+            local_tasks_file_relative_path().as_unix_str(),
+            ".zed/tasks.json"
+        );
+        assert_eq!(
+            local_debug_file_relative_path().as_unix_str(),
+            ".zed/debug.json"
+        );
+    }
 }

@@ -20,10 +20,10 @@ ai_onboarding.workspace = true
 anyhow.workspace = true
 heapless.workspace = true
 buffer_diff.workspace = true
-client.workspace = true
+client = { workspace = true, features = ["llm-token"] }
 clock.workspace = true
 cloud_api_client.workspace = true
-cloud_api_types.workspace = true
+cloud_api_types = { workspace = true, features = ["predict-edits"] }
 cloud_llm_client = { workspace = true, features = ["predict-edits"] }
 collections.workspace = true
 copilot.workspace = true

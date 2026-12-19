@@ -89,6 +89,8 @@ pub struct ActivePanelModifiers {
 #[derive(Deserialize, RegisterSetting)]
 pub struct TabBarSettings {
     pub show: bool,
+    #[serde(default)]
+    pub wrap: bool,
     pub show_nav_history_buttons: bool,
     pub show_tab_bar_buttons: bool,
     pub show_pinned_tabs_in_separate_row: bool,
@@ -208,6 +210,7 @@ impl Settings for TabBarSettings {
         let tab_bar = content.tab_bar.clone().unwrap();
         TabBarSettings {
             show: tab_bar.show.unwrap(),
+            wrap: tab_bar.wrap.unwrap_or(false),
             show_nav_history_buttons: tab_bar.show_nav_history_buttons.unwrap(),
             show_tab_bar_buttons: tab_bar.show_tab_bar_buttons.unwrap(),
             show_pinned_tabs_in_separate_row: tab_bar.show_pinned_tabs_in_separate_row.unwrap(),
@@ -238,5 +241,24 @@ impl Settings for StatusBarSettings {
             active_encoding_button: status_bar.active_encoding_button.unwrap(),
             pending_keystrokes_indicator: status_bar.pending_keystrokes_indicator.unwrap(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_bar_wrap_is_opt_in() -> anyhow::Result<()> {
+        let mut content: settings::SettingsContent =
+            settings::parse_json_with_comments(&settings::default_settings())?;
+        for wrap in [None, Some(true), Some(false)] {
+            content.tab_bar.get_or_insert_default().wrap = wrap;
+            assert_eq!(
+                TabBarSettings::from_settings(&content).wrap,
+                wrap == Some(true)
+            );
+        }
+        Ok(())
     }
 }

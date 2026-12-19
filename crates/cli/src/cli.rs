@@ -92,6 +92,17 @@ pub enum CliResponse {
 /// therefore it should always be accessed through the `FORCE_CLI_MODE` static.
 pub const FORCE_CLI_MODE_ENV_VAR_NAME: &str = "ZED_FORCE_CLI_MODE";
 
+/// Prefix of the URL the `ww` launcher passes to Worms with its IPC server name.
+pub const CLI_URL_PREFIX: &str = "worms-cli://";
+
+/// Prefix of the URL the Windows dock menu passes to Worms to run a dock action.
+pub const DOCK_ACTION_URL_PREFIX: &str = "worms-dock-action://";
+
+/// File name of the socket a running Worms listens on for launcher URLs on Linux and FreeBSD.
+pub fn socket_file_name(release_channel: &str) -> String {
+    format!("worms-{release_channel}.sock")
+}
+
 /// Abstracts the transport for sending CLI responses (Zed → CLI).
 ///
 /// Production code uses `IpcSender<CliResponse>`. Tests can provide in-memory
@@ -103,5 +114,17 @@ pub trait CliResponseSink: Send + 'static {
 impl CliResponseSink for ipc::IpcSender<CliResponse> {
     fn send(&self, response: CliResponse) -> Result<()> {
         ipc::IpcSender::send(self, response).map_err(|error| anyhow::anyhow!("{error}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worms_launcher_protocol_identifiers() {
+        assert_eq!(CLI_URL_PREFIX, "worms-cli://");
+        assert_eq!(DOCK_ACTION_URL_PREFIX, "worms-dock-action://");
+        assert_eq!(socket_file_name("stable"), "worms-stable.sock");
     }
 }

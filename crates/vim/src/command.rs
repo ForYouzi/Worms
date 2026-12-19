@@ -1760,7 +1760,6 @@ fn generate_commands(_: &App) -> Vec<VimCommand> {
         VimCommand::str(("te", "rm"), "terminal_panel::Toggle"),
         VimCommand::str(("T", "erm"), "terminal_panel::Toggle"),
         VimCommand::str(("C", "ollab"), "collab_panel::ToggleFocus"),
-        VimCommand::str(("A", "I"), "agent::ToggleFocus"),
         VimCommand::str(("G", "it"), "git_panel::ToggleFocus"),
         VimCommand::str(("D", "ebug"), "debug_panel::ToggleFocus"),
         VimCommand::new(("noh", "lsearch"), search::buffer_search::Dismiss),
@@ -2640,6 +2639,20 @@ mod test {
     use settings::Settings;
     use util::path;
     use workspace::{OpenOptions, Workspace};
+
+    #[gpui::test]
+    fn test_ai_ex_command_is_not_registered(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            for query in ["A", "AI"] {
+                assert!(
+                    super::generate_commands(cx)
+                        .iter()
+                        .all(|command| command.get_parsed_query(query.to_string()).is_none()),
+                    ":{query} should not resolve to an Ex command"
+                );
+            }
+        });
+    }
 
     #[gpui::test]
     async fn test_command_basics(cx: &mut TestAppContext) {

@@ -624,6 +624,27 @@ mod tests {
     use gpui::TestAppContext;
 
     #[gpui::test]
+    async fn git_and_ssh_prompts_work_without_an_account(cx: &mut TestAppContext) {
+        for prompt in ["Git password:", "SSH passphrase:"] {
+            let delegate = AskPassDelegate::new(&mut cx.to_async(), move |message, response, _| {
+                assert_eq!(message, prompt);
+                let dummy = EncryptedPassword::try_from("dummy input").expect("test input");
+                assert!(response.send(dummy).is_ok());
+            });
+            let response = delegate
+                .ask_password(prompt.into())
+                .await
+                .expect("response");
+            assert_eq!(
+                response
+                    .decrypt(IKnowWhatIAmDoingAndIHaveReadTheDocs)
+                    .expect("test output"),
+                "dummy input"
+            );
+        }
+    }
+
+    #[gpui::test]
     async fn dropping_password_request_cancels_prompt(cx: &mut TestAppContext) {
         let (prompt_sender, mut prompt_receiver) = mpsc::unbounded();
         let delegate = AskPassDelegate::new_with_cancellation(

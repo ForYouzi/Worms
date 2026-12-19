@@ -6,6 +6,7 @@ Worms is a desktop text editor inspired by and forked from [Zed](https://github.
 
 ## Start here
 
+- [[Desktop releases|Releases]] lists package formats and checksum instructions.
 - [[Build and run|Development]] from a local checkout on macOS, Linux or Windows.
 - [[Editing and navigation|Editing]] covers files, search, panes and Vim bindings.
 - [[Languages and extensions|Extensions]] covers themes, language servers and extension updates.

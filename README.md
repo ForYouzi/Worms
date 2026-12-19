@@ -1,51 +1,43 @@
-> [!IMPORTANT]
-> Remove this line to confirm you've reviewed this PR before submitting.
+# Worms
 
-# Zed
+![Worms, a desktop text editor with a folded gold W](./assets/readme/worms-hero.svg)
 
-[![Zed](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/zed-industries/zed/main/assets/badge/v0.json)](https://zed.dev)
-[![CI](https://github.com/zed-industries/zed/actions/workflows/run_tests.yml/badge.svg)](https://github.com/zed-industries/zed/actions/workflows/run_tests.yml)
+Worms is a keyboard-first desktop text editor inspired by and forked from [Zed](https://github.com/zed-industries/zed). Open a folder and start editing in Vim mode. No editor account, sign-in prompt, or built-in AI. Keep the language servers, debugger, terminal, Git tools, and extensions you use every day.
 
-Welcome to Zed, a high-performance, multiplayer code editor from the creators of [Atom](https://github.com/atom/atom) and [Tree-sitter](https://github.com/tree-sitter/tree-sitter).
+[Downloads](https://github.com/ForYouzi/Worms/releases) · [Wiki](https://github.com/ForYouzi/Worms/wiki) · [简体中文](./wiki/Home-zh-CN.md) · [Build from source](./wiki/Development.md)
 
-![Zed screenshot](./assets/readme/screenshot.png)
+## Keep your files in sight
 
----
+![Worms in Apollo Dark with a project tree and wrapped file tabs](./assets/readme/apollo-dark.png)
 
-### Installation
+Turn on **Wrap tabs** to see multiple rows in each pane. The back and forward buttons disappear, but keyboard history still works. Prefer one row? Leave wrapping off.
 
-On macOS, Linux, and Windows you can [download Zed directly](https://zed.dev/download) or install Zed via your local package manager ([macOS](https://zed.dev/docs/installation#macos)/[Linux](https://zed.dev/docs/linux#installing-via-a-package-manager)/[Windows](https://zed.dev/docs/windows#package-managers)).
+```json
+{
+  "tab_bar": { "wrap": true }
+}
+```
 
-Other platforms are not yet available:
+## Open a project from your shell
 
-- Web ([tracking discussion](https://github.com/zed-industries/zed/discussions/26195))
+Choose the [release archive](https://github.com/ForYouzi/Worms/releases) for your platform and [verify the checksum](./wiki/Releases.md). On macOS, move Worms to Applications and run **Install ww** from the command palette. On Linux and Windows, add the extracted `Worms/bin` directory to your `PATH`.
 
-### Developing Zed
+```sh
+ww .
+ww README.md
+ww 'src/main.rs:42:1'
+```
 
-See the [Worms Wiki](https://github.com/ForYouzi/Worms/wiki) for [build instructions](./wiki/Development.md), [Vim bindings](./wiki/Editing.md) and [extensions](./wiki/Extensions.md). [简体中文](./wiki/Home-zh-CN.md)
+## Make it yours
 
-### Contributing
+![Worms in Apollo Light with syntax highlighting and the active file selected](./assets/readme/apollo-light.png)
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for ways you can contribute to Zed.
+- **Vim:** Press `i` to type and `Esc` to return to Normal mode. Set `"vim_mode": false` in settings to turn Vim off.
+- **Key bindings:** Use **Open Keymap File** to edit `keymap.json`. [Map `;` to `:` in Normal mode](./wiki/Editing.md) without changing what you type in Insert mode.
+- **Themes:** Choose Apollo Dark or Apollo Light, or install a theme from [Extensions](./wiki/Extensions.md).
 
-Also... we're hiring! Check out our [jobs](https://zed.dev/jobs) page for open roles.
+## Credits and license
 
-### Licensing
+Worms is an independent fork, not an official Zed release. Thanks to Zed Industries and the Zed contributors for the editor and [GPUI](https://github.com/zed-industries/gpui). The bundled [Apollo palette](https://github.com/apollo-theme/apollo-palette) builds on Gruvbox. See [theme credits](./assets/themes/LICENSES).
 
-Zed source code is licensed primarily under GPL-3.0-or-later, with Apache-2.0 components where marked.
-
-License information for third party dependencies must be correctly provided for CI to pass.
-
-We use [`cargo-about`](https://github.com/EmbarkStudios/cargo-about) to automatically comply with open source licenses. If CI is failing, check the following:
-
-- Is it showing a `no license specified` error for a crate you've created? If so, add `publish = false` under `[package]` in your crate's Cargo.toml.
-- Is the error `failed to satisfy license requirements` for a dependency? If so, first determine what license the project has and whether this system is sufficient to comply with this license's requirements. If you're unsure, ask a lawyer. Once you've verified that this system is acceptable add the license's SPDX identifier to the `accepted` array in `script/licenses/zed-licenses.toml`.
-- Is `cargo-about` unable to find the license for a dependency? If so, add a clarification field at the end of `script/licenses/zed-licenses.toml`, as specified in the [cargo-about book](https://embarkstudios.github.io/cargo-about/cli/generate/config.html#crate-configuration).
-
-## Sponsorship
-
-Zed is developed by **Zed Industries, Inc.**, a for-profit company.
-
-If you’d like to financially support the project, you can do so via GitHub Sponsors.
-Sponsorships go directly to Zed Industries and are used as general company revenue.
-There are no perks or entitlements associated with sponsorship.
+The source is primarily [GPL-3.0-or-later](./LICENSE-GPL), with [Apache-2.0](./LICENSE-APACHE) components where marked. See [Contributing](./CONTRIBUTING.md) for development and review guidelines.

@@ -13,6 +13,7 @@ path = "src/client.rs"
 doctest = false
 
 [features]
+llm-token = []
 test-support = ["clock/test-support", "collections/test-support", "gpui/test-support", "rpc/test-support"]
 
 [dependencies]
@@ -23,7 +24,6 @@ chrono.workspace = true
 clock.workspace = true
 cloud_api_client.workspace = true
 cloud_api_types.workspace = true
-cloud_llm_client.workspace = true
 collections.workspace = true
 credentials_provider.workspace = true
 derive_more.workspace = true

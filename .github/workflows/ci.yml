@@ -27,6 +27,8 @@ jobs:
         with:
           persist-credentials: false
       - run: script/test-desktop-release
+      - run: script/test-desktop-benchmark
+      - run: script/desktop-release dependencies
       - run: script/test-wiki
       - run: cargo fmt --all -- --check
       - run: cargo test --locked -p xtask
@@ -71,4 +73,8 @@ jobs:
         run: |
           features=()
           if [[ "$RUNNER_OS" == macOS ]]; then features=(--features gpui_platform/runtime_shaders); fi
-          cargo test --locked -p zed -p workspace -p settings -p cli -p install_cli -p extension -p extension_host -p lsp -p release_channel "${features[@]}"
+          cargo test --locked -p zed -p workspace -p settings -p cli -p install_cli \
+            -p extension -p extension_host -p lsp -p release_channel -p paths -p ui \
+            -p settings_ui -p vim -p theme -p theme_settings -p language_tools \
+            -p askpass -p client -p sidebar -p title_bar -p git_ui -p onboarding \
+            -p tab_switcher "${features[@]}"

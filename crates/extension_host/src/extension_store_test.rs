@@ -1,8 +1,8 @@
 use crate::{
     Event, ExtensionIndex, ExtensionIndexEntry, ExtensionIndexLanguageEntry,
-    ExtensionIndexThemeEntry, ExtensionManifest, ExtensionStore, GrammarManifestEntry,
-    MAX_REMOTE_SYNC_ATTEMPTS, MAX_REMOTE_SYNC_RETRY_DELAY, RELOAD_DEBOUNCE_DURATION,
-    REMOTE_SYNC_TIMEOUT, SchemaVersion,
+    ExtensionIndexThemeEntry, ExtensionManifest, ExtensionOperation, ExtensionStatus,
+    ExtensionStore, GrammarManifestEntry, MAX_REMOTE_SYNC_ATTEMPTS, MAX_REMOTE_SYNC_RETRY_DELAY,
+    RELOAD_DEBOUNCE_DURATION, REMOTE_SYNC_TIMEOUT, SchemaVersion,
     headless_host::{
         ExtensionVersion, HeadlessExtensionStore, LoadedExtension, STALE_UPLOAD_TTL,
         hash_directory_contents, remove_stale_uploads,
@@ -826,6 +826,7 @@ async fn check_registry_identity(cx: &mut TestAppContext) -> anyhow::Result<()> 
             let paths = paths.clone();
             async move {
                 let path = request.uri().path();
+                assert!(!request.headers().contains_key("authorization"));
                 let identity = request.headers().get(USER_AGENT);
                 if path == "/unrelated" {
                     assert!(identity.is_none());
@@ -877,6 +878,271 @@ async fn check_registry_identity(cx: &mut TestAppContext) -> anyhow::Result<()> 
             "/extensions/updates",
             "/extensions/mixed/1.0.0/download",
             "/extensions/mixed/download"
+        ]
+    );
+    Ok(())
+}
+
+#[gpui::test]
+async fn test_registry_upgrade_replaces_installed_extension(cx: &mut TestAppContext) {
+    let result = check_registry_upgrade(cx).await;
+    assert!(result.is_ok(), "{result:?}");
+}
+
+async fn check_registry_upgrade(cx: &mut TestAppContext) -> anyhow::Result<()> {
+    async fn gzipped_tar(files: &[(&str, &str)]) -> anyhow::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        let mut archive = async_tar::Builder::new(&mut bytes);
+        for &(path, contents) in files {
+            let mut header = async_tar::Header::new_gnu();
+            header.set_size(contents.len() as u64);
+            // A zeroed GNU header unpacks as mode 000, leaving files unreadable.
+            header.set_mode(0o644);
+            archive
+                .append_data(&mut header, path, contents.as_bytes())
+                .await?;
+        }
+        archive.into_inner().await?;
+        let mut gzipped_bytes = Vec::new();
+        GzipEncoder::new(BufReader::new(bytes.as_slice()))
+            .read_to_end(&mut gzipped_bytes)
+            .await?;
+        Ok(gzipped_bytes)
+    }
+
+    const EXTENSION_ID: &str = "registry-upgrade";
+
+    init_test(cx);
+    cx.executor().allow_parking();
+
+    let version_one_archive = gzipped_tar(&[
+        (
+            "extension.toml",
+            "id = \"registry-upgrade\"\nname = \"Registry Upgrade\"\nversion = \"1.0.0\"\nschema_version = 1\n",
+        ),
+        (
+            "languages/alpha/config.toml",
+            "name = \"Upgrade Alpha\"\npath_suffixes = [\"upgrade-alpha\"]\n",
+        ),
+        (
+            "themes/alpha.json",
+            r#"{"name": "Upgrade Alpha", "author": "Test", "themes": [{"name": "Upgrade Alpha Theme", "appearance": "dark", "style": {}}]}"#,
+        ),
+    ])
+    .await?;
+    let version_two_archive = gzipped_tar(&[
+        (
+            "extension.toml",
+            "id = \"registry-upgrade\"\nname = \"Registry Upgrade\"\nversion = \"2.0.0\"\nschema_version = 1\n\n[context_servers.optional-context]\n",
+        ),
+        (
+            "languages/beta/config.toml",
+            "name = \"Upgrade Beta\"\npath_suffixes = [\"upgrade-beta\"]\n",
+        ),
+        (
+            "themes/beta.json",
+            r#"{"name": "Upgrade Beta", "author": "Test", "themes": [{"name": "Upgrade Beta Theme", "appearance": "light", "style": {}}]}"#,
+        ),
+    ])
+    .await?;
+
+    let requested_paths = Arc::new(Mutex::new(Vec::new()));
+    let http_client = FakeHttpClient::create({
+        let requested_paths = requested_paths.clone();
+        move |request| {
+            let requested_paths = requested_paths.clone();
+            let version_one_archive = version_one_archive.clone();
+            let version_two_archive = version_two_archive.clone();
+            async move {
+                assert!(!request.headers().contains_key("authorization"));
+                let path = request.uri().path().to_string();
+                requested_paths.lock().push(path.clone());
+                let body = match path.as_str() {
+                    "/extensions/updates" => br#"{"data":[]}"#.to_vec(),
+                    "/extensions/registry-upgrade/1.0.0/download" => version_one_archive,
+                    "/extensions/registry-upgrade/2.0.0/download" => version_two_archive,
+                    "/extensions/registry-upgrade/3.0.0/download" => b"not a gzipped tar".to_vec(),
+                    _ => return Ok(Response::builder().status(404).body("not found".into())?),
+                };
+                Ok(Response::new(body.into()))
+            }
+        }
+    });
+
+    let extensions_tree = TempTree::new(json!({ "installed": {} }));
+    let extensions_dir = extensions_tree.path().to_path_buf();
+    let extension_dir = extensions_dir.join("installed").join(EXTENSION_ID);
+
+    // Registry installs unpack archives with real file IO, so FakeFs cannot observe them.
+    let fs = RealFs::new(None, cx.executor());
+    let proxy = Arc::new(ExtensionHostProxy::new());
+    let theme_registry = Arc::new(ThemeRegistry::new(Box::new(())));
+    theme_extension::init(proxy.clone(), theme_registry.clone(), cx.executor());
+    let language_registry = Arc::new(LanguageRegistry::test(cx.executor()));
+    language_extension::init(LspAccess::Noop, proxy.clone(), language_registry.clone());
+
+    let store = cx.new(|cx| {
+        ExtensionStore::new(
+            extensions_dir.clone(),
+            None,
+            proxy,
+            fs,
+            http_client.clone(),
+            http_client,
+            None,
+            managed_resources(cx),
+            cx,
+        )
+    });
+    store.update(cx, |store, cx| store.reload(None, cx)).await;
+
+    store
+        .update(cx, |store, cx| {
+            store.install_or_upgrade_extension(
+                EXTENSION_ID.into(),
+                "1.0.0".into(),
+                ExtensionOperation::Install,
+                cx,
+            )
+        })
+        .await?;
+    store.read_with(cx, |store, _| {
+        assert_eq!(
+            store.extension_status(EXTENSION_ID),
+            ExtensionStatus::Installed("1.0.0".into())
+        );
+        assert_eq!(
+            store
+                .extension_index
+                .languages
+                .get("Upgrade Alpha")
+                .map(|language| language.extension.as_ref()),
+            Some(EXTENSION_ID)
+        );
+        assert_eq!(
+            store
+                .extension_themes(EXTENSION_ID)
+                .map(AsRef::as_ref)
+                .collect::<Vec<&str>>(),
+            ["Upgrade Alpha Theme"]
+        );
+    });
+    assert_eq!(
+        language_registry.language_names(),
+        [
+            LanguageName::new_static("Plain Text"),
+            LanguageName::new_static("Upgrade Alpha"),
+        ]
+    );
+    assert_eq!(
+        theme_registry.list_names(),
+        ["One Dark", "Upgrade Alpha Theme"]
+    );
+    assert!(extension_dir.join("languages/alpha/config.toml").is_file());
+
+    store
+        .update(cx, |store, cx| {
+            store.upgrade_extension(EXTENSION_ID.into(), "2.0.0".into(), cx)
+        })
+        .await?;
+    store.read_with(cx, |store, _| {
+        assert_eq!(
+            store.extension_status(EXTENSION_ID),
+            ExtensionStatus::Installed("2.0.0".into())
+        );
+        assert!(
+            store
+                .extension_manifest_for_id(EXTENSION_ID)
+                .is_some_and(|manifest| manifest.context_servers.contains_key("optional-context"))
+        );
+        assert!(
+            !store
+                .extension_index
+                .languages
+                .contains_key("Upgrade Alpha")
+        );
+        assert_eq!(
+            store
+                .extension_index
+                .languages
+                .get("Upgrade Beta")
+                .map(|language| language.extension.as_ref()),
+            Some(EXTENSION_ID)
+        );
+        assert_eq!(
+            store
+                .extension_themes(EXTENSION_ID)
+                .map(AsRef::as_ref)
+                .collect::<Vec<&str>>(),
+            ["Upgrade Beta Theme"]
+        );
+    });
+    assert_eq!(
+        language_registry.language_names(),
+        [
+            LanguageName::new_static("Plain Text"),
+            LanguageName::new_static("Upgrade Beta"),
+        ]
+    );
+    assert_eq!(
+        theme_registry.list_names(),
+        ["One Dark", "Upgrade Beta Theme"]
+    );
+    assert!(!extension_dir.join("languages/alpha").exists());
+    assert!(extension_dir.join("languages/beta/config.toml").is_file());
+
+    let invalid_upgrade = store
+        .update(cx, |store, cx| {
+            store.upgrade_extension(EXTENSION_ID.into(), "3.0.0".into(), cx)
+        })
+        .await;
+    assert!(invalid_upgrade.is_err(), "{invalid_upgrade:?}");
+    store.read_with(cx, |store, _| {
+        assert!(store.outstanding_operations().is_empty());
+        assert_eq!(
+            store.extension_status(EXTENSION_ID),
+            ExtensionStatus::Installed("2.0.0".into())
+        );
+    });
+    assert_eq!(
+        language_registry.language_names(),
+        [
+            LanguageName::new_static("Plain Text"),
+            LanguageName::new_static("Upgrade Beta"),
+        ]
+    );
+    assert!(extension_dir.join("languages/beta/config.toml").is_file());
+
+    store
+        .update(cx, |store, cx| {
+            store.uninstall_extension(EXTENSION_ID.into(), cx)
+        })
+        .await?;
+    store.read_with(cx, |store, _| {
+        assert_eq!(
+            store.extension_status(EXTENSION_ID),
+            ExtensionStatus::NotInstalled
+        );
+        assert!(store.extension_index.languages.is_empty());
+        assert!(store.extension_index.themes.is_empty());
+    });
+    assert_eq!(
+        language_registry.language_names(),
+        [LanguageName::new_static("Plain Text")]
+    );
+    assert_eq!(theme_registry.list_names(), ["One Dark"]);
+    assert!(!extension_dir.exists());
+
+    assert_eq!(
+        requested_paths
+            .lock()
+            .iter()
+            .filter(|path| path.ends_with("/download"))
+            .collect::<Vec<_>>(),
+        [
+            "/extensions/registry-upgrade/1.0.0/download",
+            "/extensions/registry-upgrade/2.0.0/download",
+            "/extensions/registry-upgrade/3.0.0/download",
         ]
     );
     Ok(())

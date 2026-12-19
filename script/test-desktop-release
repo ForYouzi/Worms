@@ -18,6 +18,47 @@ TAG = 'v0.0.1'
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_desktop_manifest(self):
+        import tomllib
+        manifest = tomllib.loads((ROOT / 'crates/zed/Cargo.toml').read_text())
+        package = manifest['package']
+        release['validate_tag'](TAG, package)
+        self.assertEqual(package['metadata']['bundle-stable']['osx_url_schemes'], ['worms'])
+        self.assertTrue({'auto_update', 'auto_update_ui', 'action_log'}.isdisjoint(manifest['dependencies']))
+        self.assertIn('worms', [binary['name'] for binary in manifest['bin']])
+        self.assertEqual(package['metadata']['bundle-stable']['identifier'], 'org.worms.editor')
+
+    def test_inline_logo_size(self):
+        import xml.etree.ElementTree as xml
+        logo = xml.parse(ROOT / 'assets/images/worms.svg').getroot()
+        self.assertEqual(logo.get('viewBox'), '0 0 1024 1024')
+        for dimension in ('width', 'height'):
+            self.assertLessEqual(int(logo.attrib[dimension]), 128)
+
+    def test_platform_artwork(self):
+        import struct
+        import xml.etree.ElementTree as xml
+        hero = xml.parse(ROOT / 'assets/readme/worms-hero.svg').getroot()
+        self.assertGreater(int(hero.attrib['width']), int(hero.attrib['height']))
+        self.assertIn('Worms', ''.join(hero.itertext()))
+        resources = ROOT / 'crates/zed/resources'
+        for suffix in ('', '-dev', '-preview', '-nightly'):
+            for scale, expected in [('', 512), ('@2x', 1024)]:
+                image = (resources / f'app-icon{suffix}{scale}.png').read_bytes()
+                self.assertTrue(image.startswith(b'\x89PNG\r\n\x1a\n'))
+                self.assertEqual(struct.unpack('>II', image[16:24]), (expected, expected))
+            icon = (resources / 'windows' / f'app-icon{suffix}.ico').read_bytes()
+            reserved, kind, count = struct.unpack('<HHH', icon[:6])
+            self.assertEqual((reserved, kind), (0, 1))
+            sizes = set()
+            for index in range(count):
+                width, height, size, offset = struct.unpack_from('<BB6xII', icon, 6 + 16 * index)
+                self.assertEqual(width, height)
+                self.assertGreater(size, 0)
+                self.assertLessEqual(offset + size, len(icon))
+                sizes.add(width or 256)
+            self.assertTrue({16, 32, 48, 256} <= sizes)
+
     def test_identity(self):
         package = {'version': '0.0.1', 'default-run': 'worms',
                    'metadata': {'bundle-stable': {'name': 'Worms'}}}
@@ -51,12 +92,21 @@ class ReleaseTests(unittest.TestCase):
 
     def test_dependency_policy(self):
         release['check_dependencies']('extension_host v1.0.0\nedit_prediction_types v0.1.0\nlsp v0.1.0')
-        for name in ('agent', 'agent_ui', 'copilot', 'language_model', 'prompt_store', 'acp_thread',
+        for name in ('collab_ui', 'call', 'livekit_client', 'webrtc-sys',
+                     'agent', 'agent_ui', 'copilot', 'language_model', 'prompt_store', 'acp_thread',
                      'cloud_llm_client', 'anthropic', 'open_ai', 'web_search_providers', 'zeta_prompt'):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 release['check_dependencies'](f'workspace v1.0.0\n{name} v0.1.0 (*)')
         with self.assertRaises(ValueError):
             release['check_dependencies']('')
+
+    def test_ai_features_in_shared_crates(self):
+        check = release['check_dependencies']
+        check('client v0.1.0 | default,network\neditor v0.1.0 |')
+        for name, feature in [('client', 'llm-token'), ('editor', 'upstream-ai-tests'),
+                              ('cloud_api_types', 'predict-edits')]:
+            with self.subTest(feature=feature), self.assertRaises(ValueError):
+                check(f'{name} v0.1.0 (/checkout/{name}) | default,{feature} (*)')
 
     def test_api_guard(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -220,7 +270,7 @@ class ReleaseTests(unittest.TestCase):
             (source / 'assets').mkdir()
             (source / 'assets/licenses.md').write_text('fixture')
             manifest = source / 'crates/zed/Cargo.toml'
-            manifest.write_text('[package.metadata.bundle-stable]\nidentifier="org.example.Worms"\nosx_minimum_system_version="12.0"\n')
+            manifest.write_text('[package.metadata.bundle-stable]\nidentifier="org.example.Worms"\nosx_minimum_system_version="12.0"\nosx_url_schemes=["worms"]\n')
             for name in ('worms', 'cli'):
                 subprocess.run(['xcrun', 'clang', '-x', 'c', '-', '-o', build / name], check=True,
                                input=b'#include <stdio.h>\nint main(){puts("Worms 0.0.1 fixture");return 0;}')
@@ -233,6 +283,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(info['CFBundleShortVersionString'], TAG[1:])
             self.assertEqual(info['CFBundleExecutable'], 'worms')
             self.assertEqual(info['CFBundleIdentifier'], 'org.example.Worms')
+            self.assertEqual(info['CFBundleURLTypes'][0]['CFBundleURLSchemes'], ['worms'])
             self.assertTrue((app / 'Contents/Resources' / info['CFBundleIconFile']).is_file())
 
     def test_macos_layout(self):
@@ -256,6 +307,11 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn('script/desktop-release dependencies', publish)
         self.assertIn('script/desktop-release publish', publish)
         self.assertIn('ReleaseTests.test_macos_package', ci)
+        self.assertIn('script/desktop-release dependencies', ci)
+        self.assertIn('script/test-desktop-benchmark', ci)
+        for package in ['vim', 'theme_settings', 'git_ui', 'settings_ui', 'paths', 'language_tools', 'tab_switcher',
+                        'ui', 'onboarding', 'theme', 'askpass', 'client', 'sidebar', 'title_bar']:
+            self.assertIn(f'-p {package} ', ci)
         for text in [ci, publish]:
             self.assertNotRegex(text, r'namespace-profile|self-hosted|pull_request_target')
             for line in text.splitlines():

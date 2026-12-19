@@ -59,7 +59,7 @@ pub(super) enum EditPredictionSettings {
 }
 
 pub(super) enum MenuEditPredictionsPolicy {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "upstream-ai-tests"))]
     Never,
     ByProvider,
 }
@@ -88,9 +88,9 @@ pub(super) enum EditPredictionKeybindAction {
 }
 
 pub(super) struct EditPredictionKeybindDisplay {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "upstream-ai-tests"))]
     pub(super) accept_keystroke: Option<gpui::KeybindingKeystroke>,
-    #[cfg(test)]
+    #[cfg(all(test, feature = "upstream-ai-tests"))]
     pub(super) preview_keystroke: Option<gpui::KeybindingKeystroke>,
     pub(super) displayed_keystroke: Option<gpui::KeybindingKeystroke>,
     pub(super) action: EditPredictionKeybindAction,
@@ -158,14 +158,22 @@ impl Editor {
     ) where
         T: EditPredictionDelegate,
     {
-        self.edit_prediction_provider = provider.map(|provider| RegisteredEditPredictionDelegate {
-            _subscription: cx.observe_in(&provider, window, |this, _, window, cx| {
-                if this.focus_handle.is_focused(window) {
-                    this.update_visible_edit_prediction(window, cx);
-                }
-            }),
-            provider: Arc::new(provider),
-        });
+        // Edit predictions are an AI feature, so no delegate may attach while AI is disabled.
+        let ai_disabled = DisableAiSettings::is_ai_disabled_for_buffer(
+            self.buffer.read(cx).as_singleton().as_ref(),
+            cx,
+        );
+        self.edit_prediction_provider =
+            provider
+                .filter(|_| !ai_disabled)
+                .map(|provider| RegisteredEditPredictionDelegate {
+                    _subscription: cx.observe_in(&provider, window, |this, _, window, cx| {
+                        if this.focus_handle.is_focused(window) {
+                            this.update_visible_edit_prediction(window, cx);
+                        }
+                    }),
+                    provider: Arc::new(provider),
+                });
         self.update_edit_prediction_settings(cx);
         self.refresh_edit_prediction(false, false, trigger, window, cx);
     }
@@ -673,9 +681,9 @@ impl Editor {
                     EditPredictionKeybindAction::Preview
                 }),
         };
-        #[cfg(test)]
+        #[cfg(all(test, feature = "upstream-ai-tests"))]
         let preview_copy = preview_keystroke.clone();
-        #[cfg(test)]
+        #[cfg(all(test, feature = "upstream-ai-tests"))]
         let accept_copy = accept_keystroke.clone();
 
         let displayed_keystroke = match surface {
@@ -695,9 +703,9 @@ impl Editor {
         let missing_accept_keystroke = displayed_keystroke.is_none();
 
         EditPredictionKeybindDisplay {
-            #[cfg(test)]
+            #[cfg(all(test, feature = "upstream-ai-tests"))]
             accept_keystroke: accept_copy,
-            #[cfg(test)]
+            #[cfg(all(test, feature = "upstream-ai-tests"))]
             preview_keystroke: preview_copy,
             displayed_keystroke,
             action,
@@ -2515,7 +2523,7 @@ impl Editor {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "upstream-ai-tests"))]
 impl Editor {
     pub(super) fn set_menu_edit_predictions_policy(&mut self, value: MenuEditPredictionsPolicy) {
         self.menu_edit_predictions_policy = value;

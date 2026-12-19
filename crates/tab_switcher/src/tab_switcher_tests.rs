@@ -794,6 +794,57 @@ async fn test_toggle_all_stays_open_after_closing_last_tab_in_active_pane(
 }
 
 #[gpui::test]
+async fn test_wrapped_tab_bar_button_shows_all_tabs(cx: &mut gpui::TestAppContext) {
+    let app_state = init_test(cx);
+    cx.update(|cx| {
+        cx.update_global::<SettingsStore, _>(|store, cx| {
+            store.update_user_settings(cx, |settings| {
+                settings.tab_bar.get_or_insert_default().wrap = Some(true);
+            });
+        });
+    });
+    app_state
+        .fs
+        .as_fake()
+        .insert_tree(
+            path!("/root"),
+            json!({
+                "a.txt": "",
+                "b.txt": "",
+            }),
+        )
+        .await;
+
+    let project = Project::test(app_state.fs.clone(), [path!("/root").as_ref()], cx).await;
+    let (multi_workspace, cx) =
+        cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+    let workspace = multi_workspace.read_with(cx, |mw, _| mw.workspace().clone());
+
+    open_buffer("a.txt", &workspace, cx).await;
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.split_pane(
+            workspace.active_pane().clone(),
+            workspace::SplitDirection::Right,
+            window,
+            cx,
+        );
+    });
+    open_buffer("b.txt", &workspace, cx).await;
+    cx.run_until_parked();
+
+    let show_all_tabs_bounds = cx
+        .debug_bounds("ICON-ListTree")
+        .expect("wrapped tab bars should show the all tabs button");
+    cx.simulate_click(show_all_tabs_bounds.center(), Modifiers::default());
+    cx.run_until_parked();
+
+    let tab_switcher = get_active_tab_switcher(&workspace, cx);
+    tab_switcher.update(cx, |picker, _| {
+        assert_eq!(picker.delegate.matches.len(), 2);
+    });
+}
+
+#[gpui::test]
 async fn test_show_file_preview_false(cx: &mut gpui::TestAppContext) {
     let app_state = init_test(cx);
     app_state

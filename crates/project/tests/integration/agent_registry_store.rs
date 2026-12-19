@@ -1,13 +1,61 @@
-use std::{future, sync::Arc, time::Duration};
+#[cfg(feature = "upstream-ai-tests")]
+use std::future;
+#[cfg(not(feature = "upstream-ai-tests"))]
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::{sync::Arc, time::Duration};
 
 use fs::FakeFs;
 use gpui::TestAppContext;
 use http_client::{AsyncBody, FakeHttpClient, HttpClient, Response};
-use project::{AgentRegistryStore, RegistryAgent};
+use project::AgentRegistryStore;
+#[cfg(feature = "upstream-ai-tests")]
+use project::RegistryAgent;
+#[cfg(feature = "upstream-ai-tests")]
 use serde_json::json;
 
 use crate::init_test;
 
+#[cfg(not(feature = "upstream-ai-tests"))]
+#[gpui::test]
+async fn registry_never_fetches_when_legacy_settings_enable_ai(cx: &mut TestAppContext) {
+    use gpui::UpdateGlobal as _;
+    use settings::{SaturatingBool, SettingsStore};
+
+    init_test(cx);
+    cx.update(|cx| {
+        SettingsStore::update_global(cx, |store, cx| {
+            store.update_user_settings(cx, |content| {
+                content.project.disable_ai = Some(SaturatingBool(false));
+            });
+        });
+    });
+
+    let request_count = Arc::new(AtomicUsize::new(0));
+    let fs = FakeFs::new(cx.executor());
+    let http_client = FakeHttpClient::create({
+        let request_count = request_count.clone();
+        move |_| {
+            request_count.fetch_add(1, Ordering::SeqCst);
+            async move { Ok(Response::builder().status(404).body(AsyncBody::empty())?) }
+        }
+    }) as Arc<dyn HttpClient>;
+
+    let registry_store =
+        cx.update(|cx| AgentRegistryStore::init_global(cx, fs.clone(), http_client));
+    cx.run_until_parked();
+    registry_store.update(cx, |store, cx| store.refresh(cx));
+    cx.executor().advance_clock(Duration::from_secs(31));
+    cx.run_until_parked();
+
+    assert_eq!(request_count.load(Ordering::SeqCst), 0);
+    registry_store.read_with(cx, |store, _| {
+        assert!(!store.is_fetching());
+        assert!(store.agents().is_empty());
+        assert_eq!(store.fetch_error(), None);
+    });
+}
+
+#[cfg(feature = "upstream-ai-tests")]
 #[gpui::test]
 async fn registry_refresh_times_out_when_fetch_never_completes(cx: &mut TestAppContext) {
     init_test(cx);
@@ -36,6 +84,7 @@ async fn registry_refresh_times_out_when_fetch_never_completes(cx: &mut TestAppC
     });
 }
 
+#[cfg(feature = "upstream-ai-tests")]
 #[gpui::test]
 async fn registry_refresh_does_not_block_sequentially_on_hung_icon_downloads(
     cx: &mut TestAppContext,
@@ -114,6 +163,7 @@ async fn registry_refresh_does_not_block_sequentially_on_hung_icon_downloads(
     });
 }
 
+#[cfg(feature = "upstream-ai-tests")]
 #[gpui::test]
 async fn registry_refresh_preserves_optional_binary_checksums(cx: &mut TestAppContext) {
     init_test(cx);

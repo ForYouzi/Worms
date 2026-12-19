@@ -16,10 +16,31 @@ util::fs_embed! {
         "icons/**/*",
         "images/**/*",
         "themes/**/*",
-        "sounds/**/*",
         "*.md",
     ],
-    exclude = ["themes/src/*", "*.DS_Store"],
+    exclude = [
+        "themes/src/*",
+        "*.DS_Store",
+        "icons/acp_registry.svg",
+        "icons/ai_*.svg",
+        "icons/copilot*.svg",
+        "icons/inception.svg",
+        "icons/thinking_mode*.svg",
+        "icons/thread_from_summary.svg",
+        "icons/tool_delete_file.svg",
+        "icons/tool_diagnostics.svg",
+        "icons/tool_hammer.svg",
+        "icons/tool_pencil.svg",
+        "icons/tool_search.svg",
+        "icons/tool_terminal.svg",
+        "icons/tool_think.svg",
+        "icons/zed_agent*.svg",
+        "icons/zed_assistant.svg",
+        "icons/zed_predict*.svg",
+        "icons/zed_src_*.svg",
+        "images/delta_*.svg",
+        "images/zed_x_copilot.svg",
+    ],
 }
 
 impl AssetSource for Assets {
@@ -66,5 +87,44 @@ impl Assets {
                 self.load("fonts/lilex/Lilex-Regular.ttf").unwrap().unwrap(),
             ])
             .unwrap()
+    }
+}
+
+#[test]
+fn desktop_assets_keep_file_icons_but_exclude_ai_media() {
+    for path in [
+        "icons/file_icons/ai.svg",
+        "icons/file_icons/rust.svg",
+        "icons/sparkle.svg",
+        "icons/tool_web.svg",
+    ] {
+        assert!(Assets::get(path).is_some(), "missing {path}");
+    }
+    for path in [
+        "icons/acp_registry.svg",
+        "icons/ai_anthropic.svg",
+        "icons/copilot_disabled.svg",
+        "icons/inception.svg",
+        "icons/thinking_mode.svg",
+        "icons/thread_from_summary.svg",
+        "icons/tool_delete_file.svg",
+        "icons/tool_diagnostics.svg",
+        "icons/tool_hammer.svg",
+        "icons/tool_pencil.svg",
+        "icons/tool_search.svg",
+        "icons/tool_terminal.svg",
+        "icons/tool_think.svg",
+        "icons/zed_src_extension.svg",
+        "icons/zed_agent.svg",
+        "icons/zed_assistant.svg",
+        "icons/zed_predict.svg",
+        "images/delta_announcement_diagram.svg",
+        "images/zed_x_copilot.svg",
+        "sounds/agent_done.wav",
+        "sounds/mute.wav",
+        "sounds/joined_call.wav",
+        "sounds/start_screenshare.wav",
+    ] {
+        assert!(Assets::get(path).is_none(), "unexpected {path}");
     }
 }

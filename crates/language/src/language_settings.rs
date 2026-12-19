@@ -873,8 +873,13 @@ impl settings::Settings for AllLanguageSettings {
                 document_folding_ranges: settings.document_folding_ranges.unwrap(),
                 document_symbols: settings.document_symbols.unwrap(),
                 allow_rewrap: settings.allow_rewrap.unwrap(),
-                show_edit_predictions: settings.show_edit_predictions.unwrap(),
-                edit_predictions_disabled_in: settings.edit_predictions_disabled_in.unwrap().0,
+                // Worms ships without edit predictions, so legacy `true` values are ignored.
+                show_edit_predictions: cfg!(feature = "upstream-ai-tests")
+                    && settings.show_edit_predictions.unwrap_or_default(),
+                edit_predictions_disabled_in: settings
+                    .edit_predictions_disabled_in
+                    .map(|scopes| scopes.0)
+                    .unwrap_or_default(),
                 show_whitespaces: settings.show_whitespaces.unwrap(),
                 whitespace_map: WhitespaceMap {
                     space: SharedString::new(whitespace_map.space.unwrap().to_string()),
@@ -943,45 +948,44 @@ impl settings::Settings for AllLanguageSettings {
             .as_ref()
             .and_then(|ep| ep.provider);
 
-        let edit_predictions = all_languages.edit_predictions.clone().unwrap();
-        let edit_predictions_mode = edit_predictions.mode.unwrap();
+        let edit_predictions = all_languages.edit_predictions.clone().unwrap_or_default();
+        let edit_predictions_mode = edit_predictions.mode.unwrap_or_default();
 
         let disabled_globs: HashSet<&String> = edit_predictions
             .disabled_globs
-            .as_ref()
-            .unwrap()
-            .0
             .iter()
+            .flat_map(|globs| globs.0.iter())
             .collect();
 
-        let copilot = edit_predictions.copilot.unwrap();
+        let copilot = edit_predictions.copilot.unwrap_or_default();
         let copilot_settings = CopilotEditPredictionSettings {
             proxy: copilot.proxy,
             proxy_no_verify: copilot.proxy_no_verify,
             enable_next_edit_suggestions: copilot.enable_next_edit_suggestions,
-            prediction_debounce: copilot.prediction_debounce.unwrap(),
+            prediction_debounce: copilot.prediction_debounce.unwrap_or_default(),
         };
 
-        let codestral = edit_predictions.codestral.unwrap();
+        let codestral = edit_predictions.codestral.unwrap_or_default();
         let codestral_settings = CodestralSettings {
             model: codestral.model,
             max_tokens: codestral.max_tokens,
             api_url: codestral.api_url,
-            prediction_debounce: codestral.prediction_debounce.unwrap(),
+            prediction_debounce: codestral.prediction_debounce.unwrap_or_default(),
         };
 
-        let ollama = edit_predictions.ollama.unwrap();
+        let ollama = edit_predictions.ollama.unwrap_or_default();
         let ollama_settings = ollama
             .model
             .filter(|model| !model.0.is_empty())
             .map(|model| OpenAiCompatibleEditPredictionSettings {
                 model: model.0,
-                max_output_tokens: ollama.max_output_tokens.unwrap(),
-                api_url: ollama.api_url.unwrap().into(),
-                prompt_format: ollama.prompt_format.unwrap().into(),
-                prediction_debounce: ollama.prediction_debounce.unwrap(),
+                max_output_tokens: ollama.max_output_tokens.unwrap_or_default(),
+                api_url: ollama.api_url.unwrap_or_default().into(),
+                prompt_format: ollama.prompt_format.unwrap_or_default().into(),
+                prediction_debounce: ollama.prediction_debounce.unwrap_or_default(),
             });
-        let openai_compatible_settings = edit_predictions.open_ai_compatible_api.unwrap();
+        let openai_compatible_settings =
+            edit_predictions.open_ai_compatible_api.unwrap_or_default();
         let openai_compatible_settings = openai_compatible_settings
             .model
             .filter(|model| !model.is_empty())
@@ -992,13 +996,20 @@ impl settings::Settings for AllLanguageSettings {
             )
             .map(|(model, api_url)| OpenAiCompatibleEditPredictionSettings {
                 model,
-                max_output_tokens: openai_compatible_settings.max_output_tokens.unwrap(),
+                max_output_tokens: openai_compatible_settings
+                    .max_output_tokens
+                    .unwrap_or_default(),
                 api_url: api_url.into(),
-                prompt_format: openai_compatible_settings.prompt_format.unwrap().into(),
-                prediction_debounce: openai_compatible_settings.prediction_debounce.unwrap(),
+                prompt_format: openai_compatible_settings
+                    .prompt_format
+                    .unwrap_or_default()
+                    .into(),
+                prediction_debounce: openai_compatible_settings
+                    .prediction_debounce
+                    .unwrap_or_default(),
             });
-        let zed_settings = edit_predictions.zed.unwrap();
-        let mercury_settings = edit_predictions.mercury.unwrap();
+        let zed_settings = edit_predictions.zed.unwrap_or_default();
+        let mercury_settings = edit_predictions.mercury.unwrap_or_default();
 
         let mut file_types: FxHashMap<Arc<str>, (GlobSet, Vec<String>)> = FxHashMap::default();
 
@@ -1032,11 +1043,12 @@ impl settings::Settings for AllLanguageSettings {
 
         Self {
             edit_predictions: EditPredictionSettings {
-                button: edit_predictions.button.unwrap(),
-                provider: if let Some(provider) = edit_prediction_provider {
-                    provider
-                } else {
-                    EditPredictionProvider::None
+                // Worms ships without edit predictions, so legacy providers and buttons are ignored.
+                button: cfg!(feature = "upstream-ai-tests")
+                    && edit_predictions.button.unwrap_or_default(),
+                provider: match edit_prediction_provider {
+                    Some(provider) if cfg!(feature = "upstream-ai-tests") => provider,
+                    _ => EditPredictionProvider::None,
                 },
                 disabled_globs: disabled_globs
                     .iter()
@@ -1054,10 +1066,10 @@ impl settings::Settings for AllLanguageSettings {
                 ollama: ollama_settings,
                 open_ai_compatible_api: openai_compatible_settings,
                 zed: ZedEditPredictionSettings {
-                    prediction_debounce: zed_settings.prediction_debounce.unwrap(),
+                    prediction_debounce: zed_settings.prediction_debounce.unwrap_or_default(),
                 },
                 mercury: MercuryEditPredictionSettings {
-                    prediction_debounce: mercury_settings.prediction_debounce.unwrap(),
+                    prediction_debounce: mercury_settings.prediction_debounce.unwrap_or_default(),
                 },
                 allow_data_collection: edit_predictions.allow_data_collection.unwrap_or_default(),
             },
@@ -1121,6 +1133,52 @@ mod tests {
                 assert!(!matcher.is_match("config.custom"));
             }
         });
+    }
+
+    #[gpui::test]
+    fn test_edit_prediction_settings_are_inert_when_omitted_or_legacy_enabled(cx: &mut App) {
+        let store = SettingsStore::new(cx, &settings::default_settings());
+        let mut content = store.raw_default_settings().clone();
+        let all_languages = &mut content.project.all_languages;
+        all_languages.edit_predictions = None;
+        all_languages.defaults.edit_predictions_disabled_in = None;
+        all_languages.defaults.show_edit_predictions = Some(true);
+
+        let settings = AllLanguageSettings::from_settings(&content);
+        assert_eq!(
+            settings.defaults.show_edit_predictions,
+            cfg!(feature = "upstream-ai-tests"),
+            "legacy show_edit_predictions = true must not enable edit predictions"
+        );
+        assert!(settings.defaults.edit_predictions_disabled_in.is_empty());
+        assert!(!settings.edit_predictions.button);
+        assert_eq!(
+            settings.edit_predictions.provider,
+            EditPredictionProvider::None
+        );
+        assert!(settings.edit_predictions.disabled_globs.is_empty());
+
+        content.project.all_languages.edit_predictions =
+            Some(settings::EditPredictionSettingsContent {
+                provider: Some(EditPredictionProvider::Copilot),
+                button: Some(true),
+                ..Default::default()
+            });
+        let settings = AllLanguageSettings::from_settings(&content);
+        let upstream_ai = cfg!(feature = "upstream-ai-tests");
+        assert_eq!(
+            settings.edit_predictions.button, upstream_ai,
+            "legacy button = true must not show the edit prediction button"
+        );
+        assert_eq!(
+            settings.edit_predictions.provider,
+            if upstream_ai {
+                EditPredictionProvider::Copilot
+            } else {
+                EditPredictionProvider::None
+            },
+            "legacy providers must not be selected"
+        );
     }
 
     #[gpui::test]

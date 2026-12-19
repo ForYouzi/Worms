@@ -1226,18 +1226,20 @@ pub enum PulledDiagnostics {
     },
 }
 
-/// Whether to disable all AI features in Zed.
+/// Whether to disable all AI features.
 ///
-/// Default: false
+/// Worms ships without AI features, so this is always true and legacy user or
+/// project `disable_ai: false` values are ignored. The non-desktop
+/// `upstream-ai-tests` feature turns AI back on for upstream regression tests.
 #[derive(Copy, Clone, Debug, RegisterSetting)]
 pub struct DisableAiSettings {
     pub disable_ai: bool,
 }
 
 impl settings::Settings for DisableAiSettings {
-    fn from_settings(content: &settings::SettingsContent) -> Self {
+    fn from_settings(_content: &settings::SettingsContent) -> Self {
         Self {
-            disable_ai: content.project.disable_ai.unwrap().0,
+            disable_ai: !cfg!(feature = "upstream-ai-tests"),
         }
     }
 }

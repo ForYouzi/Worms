@@ -2,22 +2,45 @@ mod extension;
 pub mod internal_api;
 mod known_or_unknown;
 mod plan;
+#[cfg(feature = "predict-edits")]
+mod settled_edit_predictions;
 mod timestamp;
 pub mod websocket_protocol;
 
 use std::collections::BTreeMap;
-use std::ops::Range;
-use std::path::Path;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 pub use crate::extension::*;
 pub use crate::known_or_unknown::*;
 pub use crate::plan::*;
+#[cfg(feature = "predict-edits")]
+pub use crate::settled_edit_predictions::*;
 pub use crate::timestamp::Timestamp;
 
 pub const ZED_SYSTEM_ID_HEADER_NAME: &str = "x-zed-system-id";
+
+/// The name of the header used to indicate when a request failed due to an
+/// expired LLM token.
+///
+/// The client may use this as a signal to refresh the token.
+pub const EXPIRED_LLM_TOKEN_HEADER_NAME: &str = "x-zed-expired-token";
+
+/// The name of the header used to indicate when a request failed due to an outdated LLM token.
+///
+/// A token is considered "outdated" when we can't parse the claims (e.g., after adding a new required claim).
+///
+/// This is distinct from [`EXPIRED_LLM_TOKEN_HEADER_NAME`] which indicates the token's time-based validity has passed.
+/// An outdated token means the token's structure is incompatible with the current server expectations.
+pub const OUTDATED_LLM_TOKEN_HEADER_NAME: &str = "x-zed-outdated-token";
+
+/// The name of the header used to indicate the usage limit for edit predictions.
+pub const EDIT_PREDICTIONS_USAGE_LIMIT_HEADER_NAME: &str = "x-zed-edit-predictions-usage-limit";
+
+/// The name of the header used to indicate the usage amount for edit predictions.
+pub const EDIT_PREDICTIONS_USAGE_AMOUNT_HEADER_NAME: &str = "x-zed-edit-predictions-usage-amount";
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct GetAuthenticatedUserResponse {
@@ -139,86 +162,23 @@ pub struct SubmitEditPredictionFeedbackBody {
     pub feedback: String,
 }
 
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
-pub struct SettledEditPrediction {
-    pub request_id: String,
-
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub settled_editable_region: Option<String>,
-    pub ts_error_count_before_prediction: usize,
-    pub ts_error_count_after_prediction: usize,
-    pub can_collect_data: bool,
-    pub is_in_open_source_repo: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sample_data: Option<SettledEditPredictionSampleData>,
-    #[serde(flatten)]
-    pub kept_chars: EditPredictionSettledKeptChars,
-    pub example: Option<serde_json::Value>,
-    pub model_version: Option<String>,
-    #[serde(rename = "e2e_latency")]
-    pub e2e_latency_ms: u64,
-}
-
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
-pub struct SettledEditPredictionSampleData {
-    pub repository_url: Option<String>,
-    pub revision: Option<String>,
-    /// Note: this is only the uncommitted diff for files in `edit_history`
-    /// This is done to avoid excessive memory usage
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub uncommitted_diff: Option<String>,
-    pub editable_path: Arc<Path>,
-    pub editable_offset_range: Range<usize>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub buffer_diagnostics: Vec<zeta_prompt::ActiveBufferDiagnostic>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub editable_context: Vec<zeta_prompt::RelatedFile>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub future_edit_history_events: Vec<Arc<zeta_prompt::Event>>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub navigation_history: Vec<EditPredictionRecentFile>,
-    pub edit_events_before_quiescence: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_edit_cursor_offset: Option<usize>,
-}
-
-pub const MAX_EDIT_PREDICTION_SETTLED_PER_REQUEST: usize = 32;
-
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
-pub struct SubmitEditPredictionSettledBatchBody {
-    pub predictions: Vec<SettledEditPrediction>,
-}
-
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
-pub struct SubmitEditPredictionSettledResponse {}
-
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
-pub struct EditPredictionRecentFile {
-    pub path: Arc<Path>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor_position: Option<usize>,
-}
-
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
-pub struct EditPredictionSettledKeptChars {
-    #[serde(rename = "edit_bytes_candidate_new")]
-    pub candidate_new: usize,
-    #[serde(rename = "edit_bytes_reference_new")]
-    pub reference_new: usize,
-    #[serde(rename = "edit_bytes_candidate_deleted")]
-    pub candidate_deleted: usize,
-    #[serde(rename = "edit_bytes_reference_deleted")]
-    pub reference_deleted: usize,
-    #[serde(rename = "edit_bytes_kept")]
-    pub kept: usize,
-    #[serde(rename = "edit_bytes_correctly_deleted")]
-    pub correctly_deleted: usize,
-    #[serde(rename = "edit_bytes_discarded")]
-    pub discarded: usize,
-    #[serde(rename = "edit_bytes_context")]
-    pub context: usize,
-    #[serde(rename = "edit_bytes_kept_rate")]
-    pub kept_rate: f64,
-    #[serde(rename = "edit_bytes_recall_rate")]
-    pub recall_rate: f64,
+#[derive(Debug, PartialEq, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompletionRequestStatus {
+    Queued {
+        position: usize,
+    },
+    Started,
+    KeepAlive,
+    Failed {
+        code: String,
+        message: String,
+        request_id: Uuid,
+        /// Retry duration in seconds.
+        retry_after: Option<f64>,
+    },
+    /// The cloud sends a StreamEnded message when the stream from the LLM provider finishes.
+    StreamEnded,
+    #[serde(other)]
+    Unknown,
 }

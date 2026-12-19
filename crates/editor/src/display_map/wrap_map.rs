@@ -1329,7 +1329,8 @@ impl Iterator for WrapRows<'_> {
 fn indent_adjustment_for(indent: SoftWrapIndent, tab_size: NonZeroU32) -> IndentAdjustment {
     match indent {
         SoftWrapIndent::None => IndentAdjustment::NoIndent,
-        SoftWrapIndent::Same => IndentAdjustment::SameIndent,
+        // Only ExtraColumns drops the indent when it leaves less than two columns for text.
+        SoftWrapIndent::Same => IndentAdjustment::ExtraColumns(0),
         SoftWrapIndent::ExtraOne => IndentAdjustment::ExtraColumns(tab_size.get()),
         SoftWrapIndent::ExtraTwo => IndentAdjustment::ExtraColumns(tab_size.get() * 2),
     }
@@ -1602,6 +1603,30 @@ mod tests {
             wrap_snapshot.text(),
             "fn main() {\n    let some_variable = \n            1;\n    let some_variable = \n            2;\n}"
         );
+    }
+
+    #[gpui::test]
+    async fn test_soft_wrap_indent_leaves_room_for_text(cx: &mut gpui::TestAppContext) {
+        init_test(cx);
+        let space_width = cx.read(|cx| {
+            let system = cx.text_system();
+            system.layout_width(system.resolve_font(&test_font()), px(14.), ' ')
+        });
+        let (map, _, _) = init_wrap_test(
+            "        abcdefghijklmno",
+            4.try_into().expect("positive tab size"),
+            Some(space_width * 9.5),
+            cx,
+        );
+        map.update(cx, |map, cx| {
+            map.set_soft_wrap_indent(language::language_settings::SoftWrapIndent::Same, cx);
+            let text = map.snapshot.text();
+            assert!(text.lines().count() <= 3, "narrow wrapping: {text:?}");
+            assert_eq!(
+                text.split_whitespace().collect::<String>(),
+                "abcdefghijklmno"
+            );
+        });
     }
 
     #[gpui::test]

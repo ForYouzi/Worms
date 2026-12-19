@@ -3438,3 +3438,192 @@ async fn test_project_search_opens_in_normal_mode(cx: &mut gpui::TestAppContext)
         assert_eq!(vim_mode, Some(Mode::Normal));
     });
 }
+
+const AI_ACTION_NAMESPACES: &[&str] = &[
+    "agent",
+    "agents_sidebar",
+    "assistant",
+    "copilot",
+    "edit_prediction",
+    "skill_creator",
+    "zeta",
+];
+
+const AI_ACTIONS: &[&str] = &["git::GenerateCommitMessage", "git::ReviewDiff"];
+
+const AI_KEY_CONTEXTS: &[&str] = &[
+    "AcpThread",
+    "AcpThreadSearchBar",
+    "AgentDiff",
+    "AgentFeedbackMessageEditor",
+    "AgentPanel",
+    "ConfigureContextServerModal",
+    "EditPredictionContext",
+    "Elicitation",
+    "MessageEditor",
+    "OnboardingAiConfigurationModal",
+    "RatePredictionsModal",
+    "SkillCreator",
+    "ThreadHistory",
+    "ThreadSwitcher",
+    "ThreadsArchiveView",
+    "ThreadsSidebar",
+    "ZedPredictModal",
+    "agent_diff",
+    "edit_prediction",
+    "editor_agent_diff",
+];
+
+fn is_ai_action(action_name: &str) -> bool {
+    action_name.contains("EditPrediction")
+        || AI_ACTIONS.contains(&action_name)
+        || action_name
+            .split_once("::")
+            .is_some_and(|(namespace, _)| AI_ACTION_NAMESPACES.contains(&namespace))
+}
+
+// Negated identifiers such as `!AgentPanel` stay attached to their `!`, so only
+// contexts that require an AI surface to be active are reported.
+fn requires_ai_context(context: &str) -> bool {
+    context
+        .split(|character: char| {
+            !(character.is_alphanumeric() || character == '_' || character == '!')
+        })
+        .any(|identifier| AI_KEY_CONTEXTS.contains(&identifier))
+}
+
+#[test]
+fn test_keymaps_have_no_ai_bindings() {
+    let mut directories =
+        vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/keymaps")];
+    let mut keymap_count = 0;
+    let mut violations = Vec::new();
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(&directory).expect("keymap directory should be readable") {
+            let path = entry.expect("keymap entry should be readable").path();
+            if path.is_dir() {
+                directories.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|extension| extension != "json") {
+                continue;
+            }
+            keymap_count += 1;
+            let content = std::fs::read_to_string(&path).expect("keymap should be readable");
+            let sections: Vec<serde_json::Value> = settings::parse_json_with_comments(&content)
+                .unwrap_or_else(|error| panic!("{} should parse: {error}", path.display()));
+            for section in &sections {
+                let context = section["context"].as_str().unwrap_or_default();
+                if requires_ai_context(context) {
+                    violations.push(format!("{}: context {context:?}", path.display()));
+                }
+                for (keystrokes, action) in section["bindings"].as_object().into_iter().flatten() {
+                    let action_name = action
+                        .as_str()
+                        .or_else(|| action[0].as_str())
+                        .unwrap_or_default();
+                    if is_ai_action(action_name) {
+                        violations.push(format!(
+                            "{}: {keystrokes:?} -> {action_name}",
+                            path.display()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(keymap_count > 0, "no keymaps found");
+    assert!(
+        violations.is_empty(),
+        "AI-only key bindings remain:\n{}",
+        violations.join("\n")
+    );
+}
+
+const SEMICOLON_COMMAND_EXAMPLE: &str = r#"// ";": ["workspace::SendKeystrokes", ":"]"#;
+
+#[test]
+fn test_initial_keymap_documents_optional_semicolon_command_mapping() {
+    let initial_keymap = settings::initial_keymap_content();
+    assert!(
+        initial_keymap.contains(SEMICOLON_COMMAND_EXAMPLE),
+        "initial keymap should show the optional `;` to `:` mapping"
+    );
+    let sections: Vec<serde_json::Value> =
+        settings::parse_json_with_comments(&initial_keymap).expect("initial keymap should parse");
+    assert!(
+        sections
+            .iter()
+            .all(|section| section["bindings"].get(";").is_none()),
+        "initial keymap should not bind `;` unless the user uncomments it"
+    );
+}
+
+fn bind_uncommented_semicolon_example(cx: &mut VimTestContext) {
+    let keymap = settings::initial_keymap_content().replace(
+        SEMICOLON_COMMAND_EXAMPLE,
+        SEMICOLON_COMMAND_EXAMPLE.trim_start_matches("// "),
+    );
+    cx.update(|_, cx| match settings::KeymapFile::load(&keymap, cx) {
+        settings::KeymapFileLoadResult::Success { mut key_bindings } => {
+            for key_binding in &mut key_bindings {
+                key_binding.set_meta(settings::KeybindSource::User.meta());
+            }
+            cx.bind_keys(key_bindings);
+        }
+        result => panic!("uncommented initial keymap should load: {result:?}"),
+    });
+}
+
+#[perf]
+#[gpui::test]
+async fn test_semicolon_repeats_find_by_default(cx: &mut gpui::TestAppContext) {
+    let mut cx = VimTestContext::new(cx, true).await;
+
+    cx.set_state("ˇa x b x c", Mode::Normal);
+    cx.simulate_keystrokes("f x ;");
+    cx.assert_state("a x b ˇx c", Mode::Normal);
+}
+
+#[perf]
+#[gpui::test]
+async fn test_semicolon_command_mapping_example(cx: &mut gpui::TestAppContext) {
+    let mut cx = VimTestContext::new(cx, true).await;
+    bind_uncommented_semicolon_example(&mut cx);
+
+    cx.set_state("ˇone\ntwo\nthree", Mode::Normal);
+    cx.simulate_keystrokes(";");
+    cx.simulate_keystrokes("3 enter");
+    cx.assert_state("one\ntwo\nˇthree", Mode::Normal);
+
+    cx.set_state("ˇab", Mode::Normal);
+    cx.simulate_keystrokes("i ;");
+    cx.assert_state(";ˇab", Mode::Insert);
+
+    // The mapping only overrides normal mode, so visual mode keeps repeat-find.
+    cx.set_state("ˇa x b x c", Mode::Normal);
+    cx.simulate_keystrokes("f x v ;");
+    cx.assert_state("a «x b xˇ» c", Mode::Visual);
+
+    cx.set_state("ˇa x b x c", Mode::Normal);
+    cx.simulate_keystrokes("f x d ;");
+    cx.assert_state("a ˇ c", Mode::Normal);
+}
+
+#[perf]
+#[gpui::test]
+async fn test_legacy_edit_prediction_setting_is_ignored(cx: &mut gpui::TestAppContext) {
+    let mut cx = VimTestContext::new(cx, true).await;
+    cx.update_global(|store: &mut SettingsStore, cx| {
+        store.update_user_settings(cx, |settings| {
+            settings
+                .vim
+                .get_or_insert_default()
+                .show_edit_predictions_in_normal_mode = Some(true);
+        });
+    });
+
+    cx.set_state("ˇab", Mode::Normal);
+    cx.simulate_keystrokes("x i c");
+    cx.assert_state("cˇb", Mode::Insert);
+}
