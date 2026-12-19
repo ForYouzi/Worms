@@ -403,6 +403,10 @@ fn connect_to_cli(
     mpsc::UnboundedReceiver<CliRequest>,
     Box<dyn CliResponseSink>,
 )> {
+    // ipc-channel unwraps the UUID on Windows. Unix servers use paths instead.
+    #[cfg(target_os = "windows")]
+    uuid::Uuid::parse_str(server_name).context("invalid Windows CLI server name")?;
+
     let handshake_tx = ipc::IpcSender::<IpcHandshake>::connect(server_name.to_string())
         .context("error connecting to cli")?;
     let (request_tx, request_rx) = ipc::channel::<CliRequest>()?;
@@ -1707,8 +1711,16 @@ mod tests {
 
         assert!(
             parse_urls(&["worms-cli://no-such-ipc-server"], cx).is_err(),
-            "worms-cli:// should try to connect to the CLI"
+            "malformed CLI addresses must return an error instead of panicking"
         );
+        #[cfg(target_os = "windows")]
+        {
+            let missing = "worms-cli://00000000-0000-0000-0000-000000000000";
+            assert!(
+                parse_urls(&[missing], cx)
+                    .is_err_and(|error| { error.to_string() == "error connecting to cli" })
+            );
+        }
 
         let request = parse_urls(&["zed-cli://no-such-ipc-server"], cx).unwrap();
         assert!(request.kind.is_none(), "{:?}", request.kind);
