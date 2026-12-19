@@ -1342,10 +1342,12 @@ async fn test_extension_store_with_test_extension(cx: &mut TestAppContext) {
     }));
 
     let executor = cx.executor();
+    // A cold runner builds the Rust WASM component and Gleam grammar and downloads the WASI SDK.
+    // On Windows the Rust build alone can take more than a minute.
     await_or_timeout(
         &executor,
         "awaiting install_dev_extension",
-        60,
+        180,
         extension_store.update(cx, |store, cx| {
             store.install_dev_extension(test_extension_dir.clone(), cx)
         }),
