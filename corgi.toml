@@ -248,8 +248,11 @@ livekit_api = ["vendored/protocol/**"]
 gpui = [
     "README.md",
     "examples/image/exif-orientation-rotate-180.jpg",
-    "../../assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf",
-    "../../assets/fonts/lilex/Lilex-Regular.ttf",
+]
+mermaid_render = [
+    "../../assets/fonts/rec-mountain/RecSansMt.Baker-Regular.ttf",
+    "../../assets/fonts/rec-mountain/RecSansMt.Baker-Bold.ttf",
+    "../../assets/fonts/rec-mountain/RecMonoSt.Helens-Regular.ttf",
 ]
 git_ui = ["src/commit_message_prompt.txt"]
 editor = ["../grammars/src/**"]

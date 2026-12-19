@@ -96,7 +96,7 @@ impl Default for MermaidTheme {
         use gpui::rgb;
         Self {
             dark_mode: false,
-            font_family: "IBM Plex Sans".to_string(),
+            font_family: "Rec Sans Mt.Baker".to_string(),
             background: rgb(0xffffff).into(),
             surface: rgb(0xf8fafc).into(),
             container: rgb(0xf1f5f9).into(),
@@ -112,6 +112,13 @@ impl Default for MermaidTheme {
     }
 }
 
+#[cfg(feature = "test-support")]
+const TEST_FONTS: [&[u8]; 3] = [
+    include_bytes!("../../../assets/fonts/rec-mountain/RecSansMt.Baker-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/rec-mountain/RecSansMt.Baker-Bold.ttf"),
+    include_bytes!("../../../assets/fonts/rec-mountain/RecMonoSt.Helens-Regular.ttf"),
+];
+
 /// Creates a renderer with the same bundled fonts as the diagram fixtures.
 #[cfg(feature = "test-support")]
 pub fn test_svg_renderer(
@@ -121,14 +128,7 @@ pub fn test_svg_renderer(
 
     let text_system = Arc::new(gpui::TextSystem::new(platform));
     text_system
-        .add_fonts(vec![
-            include_bytes!("../../../assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf")
-                .as_slice()
-                .into(),
-            include_bytes!("../../../assets/fonts/ibm-plex-sans/IBMPlexSans-SemiBold.ttf")
-                .as_slice()
-                .into(),
-        ])
+        .add_fonts(TEST_FONTS.into_iter().map(Into::into).collect())
         .expect("failed to register diagram fonts");
     gpui::SvgRenderer::new(Arc::new(()), text_system)
 }
@@ -146,13 +146,10 @@ mod tests {
         // usvg drops text nodes when it cannot resolve a font. CI need not have
         // the font requested by the test theme installed system-wide.
         let mut db = usvg::fontdb::Database::new();
-        db.load_font_data(
-            include_bytes!("../../../assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf").to_vec(),
-        );
-        db.load_font_data(
-            include_bytes!("../../../assets/fonts/ibm-plex-sans/IBMPlexSans-SemiBold.ttf").to_vec(),
-        );
-        db.set_sans_serif_family("IBM Plex Sans");
+        for font in TEST_FONTS {
+            db.load_font_data(font.to_vec());
+        }
+        db.set_sans_serif_family("Rec Sans Mt.Baker");
         let font_resolver = usvg::FontdbResolver::new(move || db);
         let resolvers = usvg::Resolvers {
             font: &font_resolver,

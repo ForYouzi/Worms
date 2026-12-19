@@ -1,8 +1,16 @@
-Copyright 2019 The Lilex Project Authors (https://github.com/mishamyrt/Lilex)
+Rec Mono St.Helens and Rec Sans Mt.Baker
+
+Built from Recursive 1.085 with the st-helens and mt-baker configurations
+and instantiate-fonts.py in https://github.com/D0n9X1n/rec-mountain-fonts
+at v3.1.2 (f9fc2c52cf77ed0a42523555f2e670466043c0e4). These builds use
+only the Recursive source, without the optional merged glyph sets.
+
+Copyright 2019 The Recursive Project Authors (github.com/arrowtype/recursive)
+Copyright 2020 The Recursive Project Authors (https://github.com/arrowtype/recursive)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
-https://scripts.sil.org/OFL
+http://scripts.sil.org/OFL
 
 
 -----------------------------------------------------------
@@ -18,7 +26,7 @@ with others.
 
 The OFL allows the licensed fonts to be used, studied, modified and
 redistributed freely as long as they are not sold by themselves. The
-fonts, including any derivative works, can be bundled, embedded, 
+fonts, including any derivative works, can be bundled, embedded,
 redistributed and/or sold with any software provided that any reserved
 names are not used by derivative works. The fonts and derivatives,
 however, cannot be released under any other type of license. The

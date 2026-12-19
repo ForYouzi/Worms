@@ -3740,13 +3740,17 @@ mod tests {
         let system = SharedString::new_static("System Font");
         let resolutions = [
             (".SystemUIFont", "System Font"),
-            (".ZedMono", "Lilex"),
-            (".ZedSans", "IBM Plex Sans"),
-            ("Zed Plex Mono", "Lilex"),
-            ("Zed Plex Sans", "IBM Plex Sans"),
+            (".ZedMono", "Rec Mono St.Helens"),
+            (".ZedSans", "Rec Sans Mt.Baker"),
+            ("Zed Plex Mono", "Rec Mono St.Helens"),
+            ("Zed Plex Sans", "Rec Sans Mt.Baker"),
         ];
         assert_eq!(resolutions.map(|(name, _)| name), VIRTUAL_FONT_NAMES);
-        for (name, expected) in resolutions {
+        let overrides = ["Lilex", "IBM Plex Sans", "Custom Font"];
+        for (name, expected) in resolutions
+            .into_iter()
+            .chain(overrides.map(|name| (name, name)))
+        {
             let family = FontFamilyName::from(name.to_string()).into_gpui();
             assert_eq!(
                 gpui::font_name_with_fallbacks_shared(&family, &system).as_str(),
@@ -3758,9 +3762,15 @@ mod tests {
 
     #[test]
     fn test_font_family_schema_accepts_virtual_aliases() -> Result<()> {
+        let families = [
+            "Rec Sans Mt.Baker",
+            "Rec Mono St.Helens",
+            "IBM Plex Sans",
+            "Lilex",
+        ];
         let schema = SettingsStore::json_schema(&SettingsJsonSchemaParams {
             language_names: &[],
-            font_names: &["IBM Plex Sans".to_string(), "Lilex".to_string()],
+            font_names: &families.map(str::to_string),
             theme_names: &[],
             icon_theme_names: &[],
             lsp_adapter_names: &[],
@@ -3775,10 +3785,7 @@ mod tests {
             .and_then(Value::as_array)
             .context("FontFamilyName schema should contain allowed font names")?;
 
-        for font_name in ["IBM Plex Sans", "Lilex"]
-            .into_iter()
-            .chain(VIRTUAL_FONT_NAMES)
-        {
+        for font_name in families.into_iter().chain(VIRTUAL_FONT_NAMES) {
             assert!(
                 font_names
                     .iter()
