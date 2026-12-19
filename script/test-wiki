@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+WIKI = ROOT / 'script/wiki'
+
+
+def git(path, *args):
+    return subprocess.check_output(['git', '-C', path, *args], text=True).strip()
+
+
+class WikiTests(unittest.TestCase):
+    def test_pages(self):
+        subprocess.run([WIKI, 'check'], cwd=ROOT, check=True)
+
+    def test_publication_scope(self):
+        workflow = (ROOT / '.github/workflows/publish-wiki.yml').read_text()
+        for text in ['branches: [main]', 'pull_request:', 'contents: read', 'contents: write',
+                     'cancel-in-progress: false', 'group: publish-wiki', 'needs: check',
+                     "github.ref == 'refs/heads/main'", "github.event_name != 'pull_request'"]:
+            self.assertIn(text, workflow)
+        self.assertEqual(workflow.count('contents: write'), 1)
+        self.assertNotRegex(workflow + WIKI.read_text(), r'https://[^/\s]+@|--force|pull_request_target')
+
+    def test_migration(self):
+        self.assertFalse(git(ROOT, 'ls-files', 'docs'))
+        self.assertEqual(git(ROOT, 'check-ignore', 'docs/local.md'), 'docs/local.md')
+        result = subprocess.run(['git', 'grep', '-nE', r'mdbook|docs_preprocessor|deploy_docs|(^|[.(" ])docs/src/|docs/theme/|run_docs', '--',
+                                 'Cargo.toml', 'Cargo.lock', '.github/workflows', 'tooling/xtask', 'script/prettier',
+                                 'script/check-links', 'nix', '.config/typos.toml', 'README.md', 'CONTRIBUTING.md'],
+                                cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.repo = Path(directory.name)
+        git(self.repo, 'init', '-q', '-b', 'main')
+        git(self.repo, 'config', 'user.name', 'Wiki test')
+        git(self.repo, 'config', 'user.email', 'wiki@example.invalid')
+        git(self.repo, 'config', 'commit.gpgsign', 'false')
+        self.pages = self.repo / 'wiki'
+        self.pages.mkdir()
+        self.pair('Home')
+        self.sidebar = self.pages / '_Sidebar.md'
+        self.sidebar.write_text('[[Home]]\n[[Home-zh-CN]]\n')
+
+    def pair(self, name):
+        (self.pages / f'{name}.md').write_text(f'# Guide\n[[{name}-zh-CN]]\n`keymap.json`\n')
+        (self.pages / f'{name}-zh-CN.md').write_text(f'# 指南\n[[{name}]]\n`keymap.json`\n')
+
+    def run_wiki(self, *args, success=True):
+        result = subprocess.run([WIKI, *args], cwd=self.repo, text=True, capture_output=True)
+        self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+        return result.stdout.strip()
+
+    def test_invalid_pages(self):
+        self.run_wiki('check')
+        for invalid in ['# 指南\n[[Home]]\n', '# 指南\n[[Missing]]\n`keymap.json`',
+                        '## 指南\n[[Home]]\n`keymap.json`', '# 指南\n`keymap.json`']:
+            (self.pages / 'Home-zh-CN.md').write_text(invalid)
+            self.run_wiki('check', success=False)
+        (self.pages / 'Home-zh-CN.md').unlink()
+        self.run_wiki('check', success=False)
+        self.pair('Home')
+        self.sidebar.write_text('[[Home]]\n[[Home]]\n[[Home-zh-CN]]\n')
+        self.run_wiki('check', success=False)
+
+    def commit(self):
+        git(self.repo, 'add', 'wiki')
+        git(self.repo, 'commit', '-qm', 'Update pages')
+        return git(self.repo, 'rev-parse', 'HEAD')
+
+    def test_publish(self):
+        remote = self.repo / 'remote.git'
+        git(self.repo, 'init', '-q', '--bare', '-b', 'master', remote)
+        first = self.commit()
+        git(self.repo, 'push', '-q', str(remote), 'HEAD:master')
+        # Fixtures cannot reproduce the public starter commit's hash.
+        script = self.repo / 'fixture'
+        script.write_text(WIKI.read_text().replace('7af8d3fe9f1e1127315a2652d91a1e91e9499f40', first))
+        script.chmod(0o755)
+        def publish(revision, branch='refs/heads/main', success=True):
+            env = dict(os.environ, GITHUB_REF=branch, GITHUB_SHA=revision)
+            result = subprocess.run([script, 'publish', str(remote)], cwd=self.repo, env=env, text=True, capture_output=True)
+            self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+            return git(remote, 'rev-parse', 'HEAD')
+        publish(first, 'refs/heads/other', False)
+        published = publish(first)
+        self.assertEqual(git(remote, 'rev-parse', 'HEAD^{tree}'), git(self.repo, 'rev-parse', 'HEAD:wiki'))
+        self.assertEqual(published, publish(first))
+        self.pair('Editing')
+        original = self.sidebar.read_text()
+        self.sidebar.write_text(original + '[[Editing]]\n[[Editing-zh-CN]]\n')
+        second = self.commit()
+        self.assertNotEqual(published, publish(second))
+        self.assertIn('Editing.md', git(remote, 'ls-tree', '--name-only', 'HEAD'))
+        self.sidebar.write_text(original)
+        (self.pages / 'Editing.md').unlink()
+        (self.pages / 'Editing-zh-CN.md').unlink()
+        third = self.commit()
+        publish(third)
+        self.assertNotIn('Editing.md', git(remote, 'ls-tree', '--name-only', 'HEAD'))
+        publish(second, success=False)
+        git(self.repo, 'fetch', '-q', str(remote), 'master')
+        changed = git(self.repo, 'commit-tree', 'HEAD^{tree}', '-p', 'FETCH_HEAD', '-m', 'Remote edit')
+        git(self.repo, 'push', '-q', str(remote), f'{changed}:master')
+        self.assertEqual(publish(third, success=False), changed)
+        drift = git(self.repo, 'commit-tree', f'{second}:wiki', '-p', changed,
+                    '-m', f'Publish wiki from {third}')
+        git(self.repo, 'push', '-q', str(remote), f'{drift}:master')
+        self.assertEqual(publish(third, success=False), drift)
+
+
+if __name__ == '__main__':
+    unittest.main()

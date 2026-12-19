@@ -39,7 +39,7 @@
 DerivedData/
 Packages
 xcuserdata/
-crates/docs_preprocessor/actions.json
+/docs/
 
 # Don't commit any secrets to the repo.
 .env
@@ -55,7 +55,6 @@ crates/docs_preprocessor/actions.json
 
 # Local documentation audit files
 /december-2025-releases.md
-/docs/december-2025-documentation-gaps.md
 
 # NixOS integration test state
 .nixos-test-history

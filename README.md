@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> Remove this line to confirm you've reviewed this PR before submitting.
+
 # Zed
 
 [![Zed](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/zed-industries/zed/main/assets/badge/v0.json)](https://zed.dev)
@@ -19,9 +22,7 @@ Other platforms are not yet available:
 
 ### Developing Zed
 
-- [Building Zed for macOS](./docs/src/development/macos.md)
-- [Building Zed for Linux](./docs/src/development/linux.md)
-- [Building Zed for Windows](./docs/src/development/windows.md)
+See the [Worms Wiki](https://github.com/ForYouzi/Worms/wiki) for [build instructions](./wiki/Development.md), [Vim bindings](./wiki/Editing.md) and [extensions](./wiki/Extensions.md). [简体中文](./wiki/Home-zh-CN.md)
 
 ### Contributing
 
