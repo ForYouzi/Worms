@@ -6,12 +6,39 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from urllib.parse import unquote, urlsplit
 
 STARTER = '7af8d3fe9f1e1127315a2652d91a1e91e9499f40'
+WIKI_URL = 'https://github.com/ForYouzi/Worms/wiki/'
 
 
 def git(*arguments):
     return subprocess.check_output(['git', *arguments], text=True).strip()
+
+
+def page_links(name, text, topics):
+    # Code examples are not navigation, even when they show a complete link.
+    prose = re.sub(r'^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1[ \t]*$|\Z)'
+                   r'|^(?:    |\t)[^\n]*|(`+).*?\2|<!--.*?-->', ' ', text, flags=re.M | re.S)
+    # Keep navigation to the documented inline form. Do not silently ignore
+    # unparsed links or count a URL in a code example as a translation.
+    inline = re.compile(r'(?<![!\\])\[[^\[\]\n]+\]\(([^)\n]*)\)')
+    rest = inline.sub(' ', prose)
+    wiki = urlsplit(WIKI_URL)
+    if (re.search(r'\]\(|\]\[|\[\[|\[[^\]\n]+\]:|<a\b', rest, re.I)
+            or (wiki.hostname + wiki.path).lower().rstrip('/') in unquote(rest).lower()):
+        sys.exit(f'{name}: use inline Markdown links with plain labels')
+    for url in inline.findall(prose):
+        if url.startswith(WIKI_URL):
+            page = url[len(WIKI_URL):]
+            if page not in topics:
+                sys.exit(f'{name}: missing or noncanonical Wiki target {url}')
+            yield page
+            continue
+        target = urlsplit(url.strip().removeprefix('<').removesuffix('>'))
+        path = unquote(target.path).lower() + '/'
+        if not target.scheme or (target.hostname == wiki.hostname and path.startswith(wiki.path.lower())):
+            sys.exit(f'{name}: expected {WIKI_URL} and an exact page name, got {url}')
 
 
 def check():
@@ -25,19 +52,14 @@ def check():
         pages[path.stem] = path.read_text(encoding='utf-8')
     if not {'Home', 'Home-zh-CN', '_Sidebar'} <= pages.keys():
         sys.exit('Expected both Home pages and _Sidebar.md')
-    links = {}
-    for name, text in pages.items():
-        links[name] = re.findall(r'\[\[(?:[^\]|]+\|)?([^\]|#]+)(?:#[^\]]+)?\]\]', text)
-        missing = set(links[name]) - pages.keys()
-        if missing:
-            sys.exit(f'{name}: missing link targets {sorted(missing)}')
     topics = pages.keys() - {'_Sidebar'}
-    if Counter(links['_Sidebar']) != Counter(topics):
+    links = {name: Counter(page_links(name, text, topics)) for name, text in pages.items()}
+    if links['_Sidebar'] != Counter(topics):
         sys.exit('List every page exactly once in _Sidebar.md')
     for name in topics:
         other = name[:-6] if name.endswith('-zh-CN') else name + '-zh-CN'
-        if other not in topics or other not in links[name]:
-            sys.exit(f'{name}: missing translation or link to {other}')
+        if other not in topics or links[name][other] != 1:
+            sys.exit(f'{name}: expected translation and exactly one link to {other}')
         headings = re.findall(r'^(#+) ', pages[name], re.M)
         if not headings or headings != re.findall(r'^(#+) ', pages[other], re.M):
             sys.exit(f'{name}: mismatched heading levels')

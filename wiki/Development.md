@@ -1,6 +1,6 @@
 # Build and run
 
-[[简体中文|Development-zh-CN]]
+[简体中文](https://github.com/ForYouzi/Worms/wiki/Development-zh-CN)
 
 ## Prepare your system
 
@@ -18,7 +18,7 @@ The desktop Cargo package is named `zed` and builds the `worms` executable. To o
 
 Use `cargo test --locked -p workspace` for workspace changes. Run `./script/clippy -p workspace` for lint checks. Substitute the package you changed. For visual changes, test keyboard and pointer input and attach screenshots without private paths. For performance changes, report the workload, build profile and measurements.
 
-See [[Wiki publishing|Publishing]] for documentation checks.
+See [Wiki publishing](https://github.com/ForYouzi/Worms/wiki/Publishing) for documentation checks.
 
 ## Compare local builds
 

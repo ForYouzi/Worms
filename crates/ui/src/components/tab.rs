@@ -33,7 +33,6 @@ pub enum TabCloseSide {
 pub struct Tab {
     div: Stateful<Div>,
     selected: bool,
-    position: TabPosition,
     close_side: TabCloseSide,
     wrapped: bool,
     start_slot: Option<AnyElement>,
@@ -49,7 +48,6 @@ impl Tab {
                 .id(id.clone())
                 .debug_selector(|| format!("TAB-{}", id)),
             selected: false,
-            position: TabPosition::First,
             close_side: TabCloseSide::End,
             wrapped: false,
             start_slot: None,
@@ -58,8 +56,8 @@ impl Tab {
         }
     }
 
-    pub fn position(mut self, position: TabPosition) -> Self {
-        self.position = position;
+    /// Kept for compatibility. Tab decorations no longer depend on list position.
+    pub fn position(self, _position: TabPosition) -> Self {
         self
     }
 
@@ -68,11 +66,7 @@ impl Tab {
         self
     }
 
-    /// Styles the tab for a [`TabBar`](crate::TabBar) whose tabs wrap onto several rows.
-    ///
-    /// The [`TabPosition`] borders that open a single row under the selected tab
-    /// don't line up across rows, so wrapped tabs draw grid borders and mark the
-    /// selected tab with an accent instead.
+    /// Constrains the tab to the row width in a wrapping [`TabBar`](crate::TabBar).
     pub fn wrapped(mut self, wrapped: bool) -> Self {
         self.wrapped = wrapped;
         self
@@ -121,24 +115,45 @@ impl ParentElement for Tab {
 impl RenderOnce for Tab {
     #[allow(refining_impl_trait)]
     fn render(self, _: &mut Window, cx: &mut App) -> Stateful<Div> {
-        let (text_color, tab_bg, tab_hover_bg, _tab_active_bg) = match self.selected {
-            false => (
-                cx.theme().colors().text_muted,
-                cx.theme().colors().tab_inactive_background,
-                cx.theme().colors().ghost_element_hover,
-                cx.theme().colors().ghost_element_active,
-            ),
-            true => (
-                cx.theme().colors().text,
-                cx.theme().colors().tab_active_background,
-                cx.theme().colors().element_hover,
-                cx.theme().colors().element_active,
-            ),
+        let colors = cx.theme().colors();
+        let height = Tab::container_height(cx);
+        let (text_color, background, decoration) = if self.selected {
+            (
+                colors.text,
+                colors
+                    .tab_active_background
+                    .blend(colors.text_accent.opacity(0.1)),
+                div()
+                    .absolute()
+                    .left(px(1.))
+                    .top(px(4.))
+                    .bottom(px(4.))
+                    .w(px(3.))
+                    .bg(colors.text_accent),
+            )
+        } else {
+            (
+                colors.text_muted,
+                colors.tab_inactive_background,
+                div()
+                    .absolute()
+                    .right_0()
+                    .top((height - px(14.)) / 2.)
+                    .w_px()
+                    .h(px(14.))
+                    .bg(colors.border.opacity(0.8)),
+            )
         };
 
         let (start_slot, end_slot) = {
             let start_slot = h_flex()
                 .size(START_TAB_SLOT_SIZE)
+                // Wrapped tabs lack the leading pixel of padding. Offset only the
+                // indicator so it clears the rail without shifting the label.
+                .when(
+                    self.wrapped && self.close_side == TabCloseSide::End,
+                    |slot| slot.relative().left(px(1.)),
+                )
                 .justify_center()
                 .children(self.start_slot);
 
@@ -154,53 +169,19 @@ impl RenderOnce for Tab {
         };
 
         self.div
-            .h(Tab::container_height(cx))
-            .bg(tab_bg)
-            .border_color(cx.theme().colors().border)
-            .map(|this| {
-                if self.wrapped {
-                    return this
-                        .relative()
-                        .max_w_full()
-                        .overflow_hidden()
-                        .border_r_1()
-                        .border_b_1()
-                        .hover(|style| style.bg(tab_hover_bg))
-                        .when(self.selected, |this| {
-                            this.child(
-                                div()
-                                    .absolute()
-                                    .top_0()
-                                    .left_0()
-                                    .w_full()
-                                    .h(px(2.))
-                                    .bg(cx.theme().colors().text_accent),
-                            )
-                        });
-                }
-                match self.position {
-                    TabPosition::First => {
-                        if self.selected {
-                            this.pl_px().border_r_1().pb_px()
-                        } else {
-                            this.pl_px().pr_px().border_b_1()
-                        }
-                    }
-                    TabPosition::Last => {
-                        if self.selected {
-                            this.border_l_1().border_r_1().pb_px()
-                        } else {
-                            this.pl_px().border_b_1().border_r_1()
-                        }
-                    }
-                    TabPosition::Middle(Ordering::Equal) => this.border_l_1().border_r_1().pb_px(),
-                    TabPosition::Middle(Ordering::Less) => this.border_l_1().pr_px().border_b_1(),
-                    TabPosition::Middle(Ordering::Greater) => {
-                        this.border_r_1().pl_px().border_b_1()
-                    }
-                }
+            .relative()
+            .h(height)
+            .bg(background)
+            .when(!self.selected, |this| {
+                this.hover(|style| style.bg(colors.ghost_element_hover))
             })
+            // Reserve the former border space without moving the slots or label.
+            .pr_px()
+            .pb_px()
+            .when(!self.wrapped, |this| this.pl_px())
+            .when(self.wrapped, |this| this.max_w_full().overflow_hidden())
             .cursor_pointer()
+            .child(decoration)
             .child(
                 h_flex()
                     .group("")
@@ -267,5 +248,104 @@ impl Component for Tab {
                 ],
             )])
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Indicator;
+    use gpui::{Background, Bounds, Hsla, Modifiers, TestAppContext, point, size};
+
+    struct Tabs {
+        wrapped: bool,
+    }
+
+    impl Render for Tabs {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            theme_settings::setup_ui_font(window, cx);
+            h_flex()
+                .child(
+                    Tab::new(0)
+                        .wrapped(self.wrapped)
+                        .toggle_state(true)
+                        .start_slot::<Indicator>(Indicator::dot()),
+                )
+                .child(
+                    Tab::new(1)
+                        .wrapped(self.wrapped)
+                        .position(TabPosition::Last),
+                )
+        }
+    }
+
+    #[gpui::test]
+    fn tab_rail_and_separator_survive_hover_in_both_layouts(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let settings = settings::SettingsStore::test(cx);
+            cx.set_global(settings);
+            theme_settings::init(theme::LoadThemes::JustBase, cx);
+            theme_settings::adjust_ui_font_size(cx, |_| px(13.));
+        });
+
+        for (wrapped, scale) in [(false, 1.), (false, 2.), (true, 1.), (true, 2.)] {
+            let (_, cx) = cx.add_window_view(|window, _| {
+                window.set_scale_factor(scale);
+                Tabs { wrapped }
+            });
+            let selected = cx.debug_bounds("TAB-0").expect("selected tab");
+            let inactive = cx.debug_bounds("TAB-1").expect("inactive tab");
+            let rail = Bounds::new(
+                selected.origin + point(px(1.), px(4.)),
+                size(px(3.), selected.size.height - px(8.)),
+            );
+            let separator = Bounds::new(
+                point(inactive.right() - px(1.), inactive.center().y - px(7.)),
+                size(px(1.), px(14.)),
+            );
+
+            for hovered in [selected, inactive] {
+                cx.simulate_mouse_move(hovered.center(), None, Modifiers::default());
+                cx.update(|window, cx| {
+                    let colors = cx.theme().colors();
+                    let quads = window.painted_quads();
+                    let assert_fill = |bounds: Bounds<Pixels>, color: Hsla| {
+                        let expected = window
+                            .pixel_snap_bounds(bounds)
+                            .scale(window.scale_factor());
+                        assert!(
+                            quads.iter().any(|quad| {
+                                quad.bounds == expected
+                                    && quad.background == Background::from(color)
+                            }),
+                            "missing {color:?} at {bounds:?} (wrapped: {wrapped})"
+                        );
+                    };
+                    assert_fill(rail, colors.text_accent);
+                    let dot_left = quads
+                        .iter()
+                        .filter(|quad| quad.corner_radii != Default::default())
+                        .map(|quad| quad.bounds.left())
+                        .min()
+                        .expect("dirty dot");
+                    assert!(dot_left >= (rail.right() + px(3.)).scale(window.scale_factor()));
+                    assert_fill(separator, colors.border.opacity(0.8));
+                    assert_fill(
+                        selected,
+                        colors
+                            .tab_active_background
+                            .blend(colors.text_accent.opacity(0.1)),
+                    );
+                    assert_fill(
+                        inactive,
+                        if hovered == inactive {
+                            colors.ghost_element_hover
+                        } else {
+                            colors.tab_inactive_background
+                        },
+                    );
+                });
+            }
+        }
     }
 }

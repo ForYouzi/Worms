@@ -1,10 +1,14 @@
 # Publish the Wiki
 
-[[简体中文|Publishing-zh-CN]]
+[简体中文](https://github.com/ForYouzi/Worms/wiki/Publishing-zh-CN)
 
 ## Edit the source
 
-Edit only `wiki/` in the source repository. Create `Topic.md` and `Topic-zh-CN.md` together, with matching sections, examples and facts. Link the translations to each other and list both exactly once in `_Sidebar.md`. Use GitHub Wiki links such as `[[Home]]`. Run `script/test-wiki` with Python 3 and Git before opening a pull request. Check the translations by hand too.
+Edit only `wiki/` in the source repository. Create `Topic.md` and `Topic-zh-CN.md` together, with matching sections, examples and facts. Link the translations to each other and list both exactly once in `_Sidebar.md`.
+
+Use inline Markdown links such as `[Home](https://github.com/ForYouzi/Worms/wiki/Home)`. Use plain labels without brackets. Avoid reference links and bare Wiki URLs. Use the exact filename without `.md` after the Wiki URL. Do not use relative paths, URL encoding, queries or fragments. Keep navigation links outside code examples.
+
+Run `script/test-wiki` with Python 3 and Git before opening a pull request. Check the translations by hand too.
 
 ## Publish and verify
 

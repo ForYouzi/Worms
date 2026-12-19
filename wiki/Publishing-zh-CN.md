@@ -1,10 +1,14 @@
 # 发布 Wiki
 
-[[English|Publishing]]
+[English](https://github.com/ForYouzi/Worms/wiki/Publishing)
 
 ## 编辑源文件
 
-只编辑源码仓库中的 `wiki/`。同时创建 `Topic.md` 和 `Topic-zh-CN.md`，确保章节、示例和事实一致。两种语言的页面必须互相链接，并在 `_Sidebar.md` 中各列出一次。使用 `[[Home]]` 这样的 GitHub Wiki 链接。提交拉取请求前，使用 Python 3 和 Git 运行 `script/test-wiki`。还需人工核对译文。
+只编辑源码仓库中的 `wiki/`。同时创建 `Topic.md` 和 `Topic-zh-CN.md`，确保章节、示例和事实一致。两种语言的页面必须互相链接，并在 `_Sidebar.md` 中各列出一次。
+
+使用行内 Markdown 链接，例如 `[Home](https://github.com/ForYouzi/Worms/wiki/Home)`。链接文字中不要使用方括号。请勿使用引用式链接或直接粘贴 Wiki 网址。在 Wiki 网址后逐字填写去掉 `.md` 的文件名。不要使用相对路径、URL 编码、查询参数或片段。导航链接应放在代码示例之外。
+
+提交拉取请求前，使用 Python 3 和 Git 运行 `script/test-wiki`。还需人工核对译文。
 
 ## 发布与验证
 

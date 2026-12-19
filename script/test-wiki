@@ -7,6 +7,11 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 WIKI = ROOT / 'script/wiki'
+WIKI_URL = 'https://github.com/ForYouzi/Worms/wiki/'
+
+
+def link(page):
+    return f'[Read {page}]({WIKI_URL}{page})'
 
 
 def git(path, *args):
@@ -78,11 +83,11 @@ class WikiTests(unittest.TestCase):
         self.pages.mkdir()
         self.pair('Home')
         self.sidebar = self.pages / '_Sidebar.md'
-        self.sidebar.write_text('[[Home]]\n[[Home-zh-CN]]\n')
+        self.sidebar.write_text(link('Home') + '\n' + link('Home-zh-CN') + '\n')
 
     def pair(self, name):
-        (self.pages / f'{name}.md').write_text(f'# Guide\n[[{name}-zh-CN]]\n`keymap.json`\n')
-        (self.pages / f'{name}-zh-CN.md').write_text(f'# 指南\n[[{name}]]\n`keymap.json`\n')
+        (self.pages / f'{name}.md').write_text(f'# Guide\n{link(name + "-zh-CN")}\n`keymap.json`\n')
+        (self.pages / f'{name}-zh-CN.md').write_text(f'# 指南\n{link(name)}\n`keymap.json`\n')
 
     def run_wiki(self, *args, success=True):
         result = subprocess.run([WIKI, *args], cwd=self.repo, text=True, capture_output=True)
@@ -91,15 +96,57 @@ class WikiTests(unittest.TestCase):
 
     def test_invalid_pages(self):
         self.run_wiki('check')
-        for invalid in ['# 指南\n[[Home]]\n', '# 指南\n[[Missing]]\n`keymap.json`',
-                        '## 指南\n[[Home]]\n`keymap.json`', '# 指南\n`keymap.json`']:
+        home = link('Home')
+        for invalid in [f'# 指南\n{home}\n', f'# 指南\n{link("Missing")}\n`keymap.json`',
+                        f'## 指南\n{home}\n`keymap.json`', '# 指南\n`keymap.json`']:
             (self.pages / 'Home-zh-CN.md').write_text(invalid)
             self.run_wiki('check', success=False)
         (self.pages / 'Home-zh-CN.md').unlink()
         self.run_wiki('check', success=False)
         self.pair('Home')
-        self.sidebar.write_text('[[Home]]\n[[Home]]\n[[Home-zh-CN]]\n')
+        self.sidebar.write_text(self.sidebar.read_text() + home + '\n')
         self.run_wiki('check', success=False)
+
+    def test_link_targets(self):
+        page = self.pages / 'Home.md'
+        valid = (page.read_text() + '[Reference](https://example.org/wiki/A%20B.md?q=1#example)\n'
+                 '[Guide](<https://example.org/guide>)\n')
+        page.write_text(valid)
+        self.run_wiki('check')
+        for target in ['Home', './Home.md', '/ForYouzi/Worms/wiki/Home', '#part',
+                       WIKI_URL + 'Missing', WIKI_URL + 'Home.md', WIKI_URL + 'Home?x',
+                       WIKI_URL + 'Home#part', WIKI_URL + '%48ome', WIKI_URL.lower() + 'Home',
+                       WIKI_URL.replace('https:', 'http:') + 'Home', WIKI_URL.rstrip('/'),
+                       WIKI_URL.replace('wiki/', 'wiki%2F') + 'Home']:
+            with self.subTest(target=target):
+                page.write_text(valid + f'[Extra]({target})')
+                self.run_wiki('check', success=False)
+        for literal in ['[[Home]]', '[[Read|Home]]', link('Home-zh-CN')]:
+            with self.subTest(literal=literal):
+                page.write_text(valid + literal)
+                self.run_wiki('check', success=False)
+
+    def test_navigation_requires_inline_markdown(self):
+        original = self.sidebar.read_text()
+        missing = WIKI_URL + 'Missing'
+        for extra in ['[Home][h]\n\n[h]: ./Home.md', f'[Home][h]\n\n[h]: {missing}',
+                      '[Home][h]\n\n> [h]: ./Home.md', '- [Home][h]\n\n- [h]: Missing',
+                      '<a href="Missing">x</a>', '[Home]\n\n> [Home]: ./Home.md',
+                      f'<{missing}>', missing, '[a [b] c](Missing)', r'[a \] c](Missing)']:
+            with self.subTest(extra=extra):
+                self.sidebar.write_text(original + extra)
+                self.run_wiki('check', success=False)
+        self.sidebar.write_text(original + '`[[array]]`\n```toml\n[[table]]\n```\n')
+        self.run_wiki('check')
+
+    def test_sidebar_requires_rendered_links(self):
+        original = self.sidebar.read_text()
+        home = link('Home')
+        for hidden in ['', f'`{home}`', f'`` `key` {home} ``', f'``{home}``', f'```md\n{home}\n```',
+                       f'~~~\n{home}\n~~~', f'    {home}', f'!{home}', f'\\{home}', f'<!-- {home} -->']:
+            with self.subTest(hidden=hidden):
+                self.sidebar.write_text(original.replace(home, hidden))
+                self.run_wiki('check', success=False)
 
     def commit(self):
         git(self.repo, 'add', 'wiki')
@@ -126,7 +173,7 @@ class WikiTests(unittest.TestCase):
         self.assertEqual(published, publish(first))
         self.pair('Editing')
         original = self.sidebar.read_text()
-        self.sidebar.write_text(original + '[[Editing]]\n[[Editing-zh-CN]]\n')
+        self.sidebar.write_text(original + link('Editing') + '\n' + link('Editing-zh-CN') + '\n')
         second = self.commit()
         self.assertNotEqual(published, publish(second))
         self.assertIn('Editing.md', git(remote, 'ls-tree', '--name-only', 'HEAD'))

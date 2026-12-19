@@ -1,12 +1,14 @@
 # 编辑与导航
 
-[[English|Editing]]
+[English](https://github.com/ForYouzi/Worms/wiki/Editing)
 
 ## 查找文件或命令
 
 打开文件夹后，在 macOS 上按 `Cmd+P`，在 Linux 和 Windows 上按 `Ctrl+P`，即可按名称查找文件。同时按住 Shift 可打开命令面板。这些是默认快捷键，自定义键位后可能不同。
 
 使用项目搜索跨文件查找文本。拆分编辑器窗格可以并排比较文件。固定标签页可以将其与未固定的文件分开。后退和前进按钮按浏览历史导航，而不是按标签页顺序切换。
+
+标签页左侧的彩色竖线表示当前选中的标签页。圆点表示文件有未保存的更改，即使标签页未选中也会显示。
 
 ## 标签页换行
 
@@ -16,11 +18,13 @@
 
 ## 编辑器偏好设置
 
-Worms 根据系统外观切换 Apollo Dark 和 Apollo Light。可用主题选择器切换到其他主题。默认界面字号为 13，编辑器字号为 14。手动指定的设置优先。
+Worms 根据系统外观切换 Apollo Dark 和 Apollo Light。可用主题选择器切换到其他主题。
+
+界面默认使用 Rec Sans Mt.Baker，字号为 13。编辑器默认使用 Rec Mono St.Helens，字号为 14。终端沿用编辑器的字体和字号。手动指定的设置优先。缺少字形时，Worms 会使用系统的回退字体。
 
 默认显示合并冲突提示。设置 `"git": { "show_merge_conflict_indicator": false }` 即可隐藏提示。仍可在 Git 面板中查看并解决冲突。
 
-默认关闭使用情况统计和崩溃报告。Worms 不会向 Zed 轮询应用更新。请在[[桌面版发布|Releases-zh-CN]]中查看新版本。
+默认关闭使用情况统计和崩溃报告。Worms 不会向 Zed 轮询应用更新。请在[桌面版发布](https://github.com/ForYouzi/Worms/wiki/Releases-zh-CN)中查看新版本。
 
 ## 自定义 Vim
 

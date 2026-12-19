@@ -290,40 +290,40 @@ mod tests {
         let wide_members = "class User {\n    +String WWWWWWWWWWWWWWWWWWWW\n}";
         let diagrams = [
             (
-                "IBM Plex Sans",
+                "Rec Sans Mt.Baker",
                 "classDiagram\nclass A {\n    +MMMMMMMMMMMMMMMM()\n}".to_string(),
             ),
             (
-                "Lilex",
+                "Rec Mono St.Helens",
                 "classDiagram\nclass iiiiiiiiii {\n    +WWWWWWWW()\n}".to_string(),
             ),
             (
-                "IBM Plex Sans",
+                "Rec Sans Mt.Baker",
                 format!(
                     "classDiagram\n%%{{init: {{\"themeVariables\": {{\"fontSize\": \"1.5em\"}}}}}}%%\n{wide_members}"
                 ),
             ),
             (
-                "IBM Plex Sans",
+                "Rec Sans Mt.Baker",
                 format!(
                     "classDiagram\n%%{{init: {{\"themeVariables\": {{\"fontSize\": \"64px\"}}}}}}%%\n{wide_members}"
                 ),
             ),
             (
-                "IBM Plex Sans",
+                "Rec Sans Mt.Baker",
                 "stateDiagram-v2\n    [*] --> Teardown\n    Teardown : members kicked\n    Teardown : group deleted"
                     .to_string(),
             ),
             (
-                "IBM Plex Sans",
+                "Rec Sans Mt.Baker",
                 "erDiagram\n    ORDER {\n        string shipping_address_line_one\n    }".to_string(),
             ),
             (
-                "IBM Plex Sans",
+                "Rec Sans Mt.Baker",
                 "mindmap\n    root((Root))\n        First\n        second[A<br/>B]".to_string(),
             ),
             (
-                "IBM Plex Sans",
+                "Rec Sans Mt.Baker",
                 "classDiagram\nclass 顧客 {\n    +文字列 名前😀\n}".to_string(),
             ),
         ];
@@ -354,26 +354,31 @@ mod tests {
     fn identical_labels_with_different_fonts_get_their_own_widths() {
         let renderer = svg_renderer();
         let theme = MermaidTheme {
-            font_family: "IBM Plex Sans".into(),
+            font_family: "Rec Sans Mt.Baker".into(),
             ..MermaidTheme::default()
         };
         let svg = render_mermaid(
-            "flowchart LR\nA[iiiiiiiiiiiiii] --> B[iiiiiiiiiiiiii]\nstyle B font-family:Lilex",
+            "flowchart LR\nA[iiiiiiiiiiiiii] --> B[iiiiiiiiiiiiii]\nstyle B font-family:'Rec Mono St.Helens'",
             &theme,
             &renderer,
         )
         .expect("render failed");
         let labels = viewport_labels(&svg);
         assert_eq!(labels.len(), 2);
+        let sans = labels
+            .iter()
+            .find(|label| label.font_family.contains("Rec Sans Mt.Baker"))
+            .expect("missing sans label");
+        let mono = labels
+            .iter()
+            .find(|label| label.font_family.contains("Rec Mono St.Helens"))
+            .expect("missing mono label");
+        assert_eq!(sans.text, mono.text);
         assert!(
-            labels
-                .iter()
-                .any(|label| label.font_family.contains("IBM Plex Sans"))
-        );
-        assert!(
-            labels
-                .iter()
-                .any(|label| label.font_family.contains("Lilex"))
+            mono.viewport_width > sans.viewport_width + 1.0,
+            "expected monospaced i's to be wider: {}px vs {}px",
+            mono.viewport_width,
+            sans.viewport_width
         );
         for label in labels {
             let width = label.measured_width(&renderer);
@@ -515,7 +520,7 @@ mod tests {
         let control = merman::OperationControl::new();
         let label_measurer = LabelMeasurer {
             svg_renderer: svg_renderer(),
-            font_family: "IBM Plex Sans".to_string(),
+            font_family: "Rec Sans Mt.Baker".to_string(),
             measurements: Mutex::new(Measurements {
                 widths: HashMap::new(),
                 remaining_budget: 0,
