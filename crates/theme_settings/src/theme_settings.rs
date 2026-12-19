@@ -793,6 +793,12 @@ mod tests {
                 ("warning", status.warning, palette.accent),
                 ("success", status.success, palette.success),
                 ("info", status.info, palette.info),
+                ("created", status.created, palette.success),
+                ("modified", status.modified, palette.accent),
+                ("deleted", status.deleted, palette.danger),
+                ("renamed", status.renamed, palette.info),
+                ("conflict", status.conflict, palette.magenta),
+                ("ignored", status.ignored, palette.text_inactive),
             ];
             for (role, actual, expected) in roles {
                 assert_eq!(actual, color(expected)?, "{} {role}", palette.name);

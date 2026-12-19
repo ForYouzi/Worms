@@ -8,9 +8,17 @@ Open a folder, then press `Cmd+P` on macOS or `Ctrl+P` on Linux and Windows to f
 
 Use project search to find text across files. Split the editor to compare files side by side. Pin a tab to keep it apart from unpinned files. The back and forward buttons follow navigation history, not the order of tabs.
 
-A solid highlight with slanted ends marks the selected tab. In Apollo Dark it is gold. A dot marks unsaved changes. If you enable Git status colors, they appear on inactive tabs so the selected filename stays readable.
+A solid highlight with slanted ends marks the selected tab. In Apollo Dark it is gold. A dot marks unsaved changes.
 
-File icons appear in tabs by default. To hide them, set `"tabs": { "file_icons": false }`.
+Tab names show each file's Git status in color, so new, modified and conflicted files look different. A mark on the file icon shows errors and warnings. The selected tab keeps one color so its name stays readable on the highlight.
+
+These tab settings are on by default:
+
+| Setting | Shows | Other values |
+| --- | --- | --- |
+| `"tabs": { "file_icons": true }` | File icons | `false` hides them |
+| `"tabs": { "git_status": true }` | Git status colors | `false` hides them |
+| `"tabs": { "show_diagnostics": "all" }` | Errors and warnings | `"errors"` shows errors only; `"off"` hides both |
 
 ## Wrap file tabs
 
