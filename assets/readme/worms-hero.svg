@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="380" viewBox="0 0 1200 380" role="img" aria-labelledby="title description">
   <title id="title">Worms</title>
-  <desc id="description">A folded gold worm forms a W against dark contour lines. Inspired by and forked from Zed. v0.0.1</desc>
+  <desc id="description">A folded gold worm forms a W against dark contour lines. Below it, a tab strip shows the slanted gold selected tab and tabs colored by Git status. Inspired by and forked from Zed. v0.0.3</desc>
   <defs>
     <path id="contour" d="M483 -296 773 296 887 85 955 296 1289 -298"/>
     <linearGradient id="gold" gradientUnits="userSpaceOnUse" x1="0" y1="358" x2="0" y2="728">
@@ -73,5 +73,14 @@
     <path d="M423 152C422 146 418 144 412 144 406 144 402 146.5 402 150.5 402 162 441 152 441 178 441 191 430 199.5 412 199.5 395 199.5 385 191 384 177H402C403 183 407 186.5 413 186.5 420 186.5 424 184 424 180 424 168 385 178 385 151.5 385 139 396 131 412 131 429 131 439 139 440 152Z"/>
   </g>
   <text x="73" y="254" fill="#d2be98" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="bold" letter-spacing="-.6">Inspired by and forked from Zed.</text>
-  <text x="76" y="327" fill="#ffc332" font-family="Menlo, Consolas, monospace" font-size="18" font-weight="bold">v0.0.1</text>
+  <g font-family="Menlo, Consolas, monospace" font-size="17" aria-label="File tabs colored by status">
+    <path d="M89 282H233L217 318H73Z" fill="#fab529"/>
+    <circle cx="101" cy="300" r="4" fill="#141617"/>
+    <text x="113" y="306" fill="#141617" font-weight="bold">sample.rs</text>
+    <circle cx="259" cy="300" r="4" fill="#fabd2f"/>
+    <text x="271" y="306" fill="#fabd2f">forecast.rs</text>
+    <text x="405" y="306" fill="#b8bb26">stations.csv</text>
+    <text x="550" y="306" fill="#d3869b">merge.rs</text>
+  </g>
+  <text x="76" y="360" fill="#ffc332" font-family="Menlo, Consolas, monospace" font-size="22" font-weight="bold">v0.0.3</text>
 </svg>

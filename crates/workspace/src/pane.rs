@@ -619,7 +619,7 @@ impl Pane {
             split_item_context_menu_handle: Default::default(),
             new_item_context_menu_handle: Default::default(),
             pinned_tab_count: 0,
-            diagnostics: Default::default(),
+            diagnostics: project_tab_diagnostics(&project, cx),
             zoom_out_on_close: true,
             focus_follows_mouse: WorkspaceSettings::get_global(cx).focus_follows_mouse,
             diagnostic_summary_update: Task::ready(()),
@@ -764,26 +764,7 @@ impl Pane {
         let Some(project) = self.project.upgrade() else {
             return;
         };
-        let show_diagnostics = ItemSettings::get_global(cx).show_diagnostics;
-        self.diagnostics = if show_diagnostics != ShowDiagnostics::Off {
-            project
-                .read(cx)
-                .diagnostic_summaries(false, cx)
-                .filter_map(|(project_path, _, diagnostic_summary)| {
-                    if diagnostic_summary.error_count > 0 {
-                        Some((project_path, DiagnosticSeverity::ERROR))
-                    } else if diagnostic_summary.warning_count > 0
-                        && show_diagnostics != ShowDiagnostics::Errors
-                    {
-                        Some((project_path, DiagnosticSeverity::WARNING))
-                    } else {
-                        None
-                    }
-                })
-                .collect()
-        } else {
-            HashMap::default()
-        }
+        self.diagnostics = project_tab_diagnostics(&project, cx);
     }
 
     fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -5178,6 +5159,50 @@ pub fn tab_details(items: &[Box<dyn ItemHandle>], _window: &Window, cx: &App) ->
     })
 }
 
+fn project_tab_diagnostics(
+    project: &Entity<Project>,
+    cx: &App,
+) -> HashMap<ProjectPath, DiagnosticSeverity> {
+    tab_diagnostics(
+        project
+            .read(cx)
+            .diagnostic_summaries(false, cx)
+            .map(|(project_path, _, summary)| (project_path, summary)),
+        ItemSettings::get_global(cx).show_diagnostics,
+    )
+}
+
+/// Each language server reports its own summary for a path, so keep the most
+/// severe mark instead of whichever server was listed last.
+fn tab_diagnostics(
+    summaries: impl IntoIterator<Item = (ProjectPath, project::DiagnosticSummary)>,
+    show_diagnostics: ShowDiagnostics,
+) -> HashMap<ProjectPath, DiagnosticSeverity> {
+    let mut diagnostics = HashMap::default();
+    if show_diagnostics == ShowDiagnostics::Off {
+        return diagnostics;
+    }
+    for (project_path, summary) in summaries {
+        let severity = if summary.error_count > 0 {
+            DiagnosticSeverity::ERROR
+        } else if summary.warning_count > 0 && show_diagnostics == ShowDiagnostics::All {
+            DiagnosticSeverity::WARNING
+        } else {
+            continue;
+        };
+        diagnostics
+            .entry(project_path)
+            .and_modify(|current: &mut DiagnosticSeverity| {
+                // LSP severities sort from most severe (error) upward.
+                if severity < *current {
+                    *current = severity;
+                }
+            })
+            .or_insert(severity);
+    }
+    diagnostics
+}
+
 pub fn render_item_indicator(item: Box<dyn ItemHandle>, cx: &App) -> Option<Indicator> {
     maybe!({
         let indicator_color = match (item.has_conflict(cx), item.is_dirty(cx)) {
@@ -9028,6 +9053,28 @@ mod tests {
         cx.read(|cx| assert!(!ItemSettings::get_global(cx).file_icons));
     }
 
+    #[gpui::test]
+    fn tab_status_colors_default_on_and_respect_user_settings(cx: &mut TestAppContext) {
+        init_test(cx);
+        cx.read(|cx| {
+            let settings = ItemSettings::get_global(cx);
+            assert!(settings.git_status);
+            assert_eq!(settings.show_diagnostics, ShowDiagnostics::All);
+        });
+        cx.update_global(|store: &mut SettingsStore, cx| {
+            store.update_user_settings(cx, |settings| {
+                let tabs = settings.tabs.get_or_insert_default();
+                tabs.git_status = Some(false);
+                tabs.show_diagnostics = Some(ShowDiagnostics::Off);
+            });
+        });
+        cx.read(|cx| {
+            let settings = ItemSettings::get_global(cx);
+            assert!(!settings.git_status);
+            assert_eq!(settings.show_diagnostics, ShowDiagnostics::Off);
+        });
+    }
+
     #[test]
     fn selected_tab_ink_does_not_leak_into_the_switcher() {
         let mut params = TabContentParams {
@@ -10156,6 +10203,97 @@ mod tests {
                 assert_pane_ids_on_axis(&workspace, expected_ids, expected_axis, cx);
             }
         }
+    }
+
+    #[test]
+    fn tab_diagnostics_keep_the_strongest_severity_across_servers() {
+        let path = |name| ProjectPath {
+            worktree_id: WorktreeId::from_usize(0),
+            path: util::rel_path::rel_path(name).into(),
+        };
+        let summary = |error_count, warning_count| project::DiagnosticSummary {
+            error_count,
+            warning_count,
+        };
+        let summaries = || {
+            [
+                (path("a.rs"), summary(1, 0)),
+                (path("a.rs"), summary(0, 2)),
+                (path("b.rs"), summary(0, 1)),
+                (path("b.rs"), summary(3, 0)),
+                (path("c.rs"), summary(0, 4)),
+                (path("d.rs"), summary(0, 0)),
+            ]
+        };
+
+        let all = tab_diagnostics(summaries(), ShowDiagnostics::All);
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[&path("a.rs")], DiagnosticSeverity::ERROR);
+        assert_eq!(all[&path("b.rs")], DiagnosticSeverity::ERROR);
+        assert_eq!(all[&path("c.rs")], DiagnosticSeverity::WARNING);
+
+        let errors = tab_diagnostics(summaries(), ShowDiagnostics::Errors);
+        assert_eq!(errors.len(), 2);
+        assert!(!errors.contains_key(&path("c.rs")));
+        assert!(tab_diagnostics(summaries(), ShowDiagnostics::Off).is_empty());
+    }
+
+    #[gpui::test]
+    async fn test_new_pane_shows_existing_diagnostics(cx: &mut TestAppContext) {
+        init_test(cx);
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(util::path!("/root"), serde_json::json!({ "a.rs": "" }))
+            .await;
+        let project = Project::test(fs, [util::path!("/root").as_ref()], cx).await;
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| Workspace::test_new(project.clone(), window, cx));
+        let project_path = project.read_with(cx, |project, cx| {
+            let worktree_id = project.worktrees(cx).next().unwrap().read(cx).id();
+            ProjectPath {
+                worktree_id,
+                path: util::rel_path::rel_path("a.rs").into(),
+            }
+        });
+        let server_id = lsp::LanguageServerId(0);
+        project.update(cx, |project, cx| {
+            project.lsp_store().update(cx, |lsp_store, cx| {
+                lsp_store
+                    .update_diagnostics(
+                        server_id,
+                        lsp::PublishDiagnosticsParams {
+                            uri: lsp::Uri::from_file_path(util::path!("/root/a.rs")).unwrap(),
+                            version: None,
+                            diagnostics: vec![lsp::Diagnostic {
+                                range: lsp::Range::default(),
+                                severity: Some(lsp::DiagnosticSeverity::ERROR),
+                                message: "boom".into(),
+                                ..Default::default()
+                            }],
+                        },
+                        None,
+                        language::DiagnosticSourceKind::Pushed,
+                        &[],
+                        cx,
+                    )
+                    .unwrap();
+            });
+        });
+        cx.run_until_parked();
+
+        let pane = workspace.update_in(cx, |workspace, window, cx| {
+            workspace.split_pane(
+                workspace.active_pane().clone(),
+                SplitDirection::Right,
+                window,
+                cx,
+            )
+        });
+        pane.read_with(cx, |pane, _| {
+            assert_eq!(
+                pane.diagnostics.get(&project_path),
+                Some(&DiagnosticSeverity::ERROR)
+            );
+        });
     }
 
     #[test]

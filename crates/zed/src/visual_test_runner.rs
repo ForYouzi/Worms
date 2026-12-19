@@ -1817,6 +1817,9 @@ const README_TABS: [&str; 14] = [
 #[cfg(target_os = "macos")]
 const README_ACTIVE_TAB: &str = "src/sample.rs";
 
+#[cfg(target_os = "macos")]
+const README_UNTRACKED: &str = "data/stations.csv";
+
 /// Vim reports this cursor as "Ln 13, Col 15", on the closing parenthesis of `.iter()`.
 #[cfg(target_os = "macos")]
 const README_CURSOR: language::Point = language::Point {
@@ -2142,6 +2145,11 @@ fn create_readme_project(project_dir: &Path) -> Result<()> {
     write_readme_files(project_dir, |change| change.1)?;
     run_git(project_dir, &["init", "--quiet", "--initial-branch=main"])?;
     run_git(project_dir, &["add", "--all"])?;
+    // Leave one file untracked so the scenes show a new file's tab color.
+    run_git(
+        project_dir,
+        &["rm", "--cached", "--quiet", README_UNTRACKED],
+    )?;
     run_git(
         project_dir,
         &[
@@ -2644,6 +2652,10 @@ mod tests {
         let status = String::from_utf8(status.stdout)?;
         assert!(status.contains(" M src/sample.rs"), "{status}");
         assert!(status.contains(" M src/forecast.rs"), "{status}");
+        assert!(
+            status.contains(&format!("?? {README_UNTRACKED}")),
+            "{status}"
+        );
         Ok(())
     }
 }
