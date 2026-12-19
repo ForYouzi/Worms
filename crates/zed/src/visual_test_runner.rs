@@ -169,7 +169,7 @@ fn run_visual_tests(project_path: PathBuf, update_baseline: bool) -> Result<()> 
         Arc::new(Assets),
     );
 
-    // Load embedded fonts (IBM Plex Sans, Lilex, etc.) so UI renders with correct fonts
+    // Use the same embedded fonts as the desktop app.
     cx.update(|cx| {
         Assets.load_fonts(cx).unwrap();
     });
@@ -2391,7 +2391,11 @@ fn render_editor_scene(
         );
         Ok(())
     })??;
-    let screenshot = screenshot::capture(workspace_window.into(), cx)?;
+    let mut screenshot = screenshot::capture(workspace_window.into(), cx)?;
+    if scene.shows_project_panel() {
+        let scale = screenshot.width() as f32 / scene.width;
+        draw_readme_controls(&mut screenshot, scale);
+    }
     screenshot
         .save(output_path)
         .with_context(|| format!("Failed to save {}", output_path.display()))?;
@@ -2433,6 +2437,30 @@ fn render_editor_scene(
         terminal_image.save(output_path.with_extension("terminal.png"))?;
     }
     Ok(())
+}
+
+/// GPUI captures omit AppKit chrome. Composite the three controls only in README frames.
+#[cfg(target_os = "macos")]
+fn draw_readme_controls(frame: &mut RgbaImage, scale: f32) {
+    use image::Pixel as _;
+
+    let radius = 6.0 * scale;
+    for (x, [r, g, b]) in [
+        (20., [255, 95, 87]),
+        (40., [254, 188, 46]),
+        (60., [40, 200, 64]),
+    ] {
+        let (cx, cy) = (x * scale, 17.0 * scale);
+        for y in (cy - radius) as u32..(cy + radius).ceil() as u32 {
+            for x in (cx - radius) as u32..(cx + radius).ceil() as u32 {
+                let distance = (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy);
+                let coverage = (radius + 0.5 - distance).clamp(0.0, 1.0);
+                if let Some(pixel) = frame.get_pixel_mut_checked(x, y) {
+                    pixel.blend(&image::Rgba([r, g, b, (255.0 * coverage) as u8]));
+                }
+            }
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -2514,6 +2542,27 @@ mod tests {
             scenes_with_project_panel,
             ["apollo-dark-1440-100.png", "apollo-light-1440-100.png"]
         );
+    }
+
+    #[test]
+    fn readme_controls_only_touch_the_reserved_title_bar_area() {
+        let background = image::Rgba([29, 32, 33, 255]);
+        for scale in [1, 2] {
+            let mut frame = RgbaImage::from_pixel(100 * scale, 50 * scale, background);
+            draw_readme_controls(&mut frame, scale as f32);
+            for (x, color) in [
+                (20, [255, 95, 87]),
+                (40, [254, 188, 46]),
+                (60, [40, 200, 64]),
+            ] {
+                assert_eq!(frame.get_pixel(x * scale, 17 * scale).0[..3], color);
+            }
+            for (x, y, pixel) in frame.enumerate_pixels() {
+                if x >= 70 * scale || y >= 34 * scale {
+                    assert_eq!(*pixel, background);
+                }
+            }
+        }
     }
 
     #[test]
