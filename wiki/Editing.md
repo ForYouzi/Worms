@@ -8,7 +8,9 @@ Open a folder, then press `Cmd+P` on macOS or `Ctrl+P` on Linux and Windows to f
 
 Use project search to find text across files. Split the editor to compare files side by side. Pin a tab to keep it apart from unpinned files. The back and forward buttons follow navigation history, not the order of tabs.
 
-A colored rail on the left marks the selected tab. A dot marks unsaved changes, even on a tab that isn’t selected.
+A solid highlight with slanted ends marks the selected tab. In Apollo Dark it is gold. A dot marks unsaved changes. If you enable Git status colors, they appear on inactive tabs so the selected filename stays readable.
+
+File icons appear in tabs by default. To hide them, set `"tabs": { "file_icons": false }`.
 
 ## Wrap file tabs
 

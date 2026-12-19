@@ -2400,6 +2400,36 @@ fn render_editor_scene(
         .save(output_path)
         .with_context(|| format!("Failed to save {}", output_path.display()))?;
     if scene.shows_project_panel() {
+        // Exercise the same open files with scrolling tabs, then restore the
+        // wrapped layout before capturing the terminal.
+        let wrapped_top = editor.read_with(cx, |editor, _| {
+            editor.last_bounds().map(|bounds| bounds.top())
+        });
+        for wrap in [false, true] {
+            cx.update(|cx| {
+                SettingsStore::update_global(cx, |store, cx| {
+                    store.update_user_settings(cx, |settings| {
+                        settings.tab_bar.get_or_insert_default().wrap = Some(wrap);
+                    });
+                });
+            });
+            cx.update_window(workspace_window.into(), |_, window, _| window.refresh())?;
+            cx.advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+            if !wrap {
+                let top = editor.read_with(cx, |editor, _| {
+                    editor.last_bounds().map(|bounds| bounds.top())
+                });
+                anyhow::ensure!(
+                    top.zip(wrapped_top)
+                        .is_some_and(|(single, wrapped)| single < wrapped),
+                    "switching to one row did not reclaim editor space"
+                );
+                screenshot::capture(workspace_window.into(), cx)?
+                    .save(output_path.with_extension("single-row.png"))?;
+            }
+        }
+
         // Use the real terminal renderer without spawning a login shell or reading its history.
         let task = workspace_window.update(cx, |workspace, window, cx| {
             terminal_view::terminal_panel::TerminalPanel::add_center_terminal(
