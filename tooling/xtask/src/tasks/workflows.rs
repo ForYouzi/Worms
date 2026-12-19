@@ -259,7 +259,10 @@ pub fn run_workflows(args: GenerateWorkflowArgs) -> Result<()> {
     ];
 
     for workflow_file in workflows {
-        workflow_file.generate_file(&args)?;
+        // The fork maintains its own hosted jobs, not Zed's deployment workflows.
+        if workflow_file.r#type != WorkflowType::Zed {
+            workflow_file.generate_file(&args)?;
+        }
     }
 
     workflow_checks::validate(Default::default())

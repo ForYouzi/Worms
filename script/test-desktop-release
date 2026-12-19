@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+from pathlib import Path
+import json
+import os
+import plistlib
+import runpy
+import shutil
+import sys
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+release = runpy.run_path(str(ROOT / 'script/desktop-release'))
+SHA = 'a' * 40
+TAG = 'v0.0.1'
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_identity(self):
+        package = {'version': '0.0.1', 'default-run': 'worms',
+                   'metadata': {'bundle-stable': {'name': 'Worms'}}}
+        release['validate_tag'](TAG, package)
+        for tag in ['v0.0.2', 'v00.0.1', '0.0.1', 'v0.0.1-rc1', 'v1', 'v0.0.1\n']:
+            with self.assertRaises(ValueError):
+                release['validate_tag'](tag, package)
+        for field, wrong in [('default-run', 'zed'), ('metadata', {'bundle-stable': {'name': 'Zed'}})]:
+            with self.assertRaises(ValueError):
+                release['validate_tag'](TAG, {**package, field: wrong})
+
+    def test_exact_main(self):
+        run = dict(id=8, head_sha=SHA, head_branch='main', event='push',
+                   status='completed', conclusion='success')
+        jobs = [dict(name=name, conclusion='success') for name in release['JOBS']]
+        check = release['validate_ci']
+        check(SHA, SHA, SHA, run, jobs)
+        for changes in [dict(event='pull_request'), dict(head_branch='other'), dict(head_sha='b' * 40),
+                        dict(status='queued'), dict(conclusion='failure')]:
+            with self.assertRaises(ValueError):
+                check(SHA, SHA, SHA, {**run, **changes}, jobs)
+        for main, tag in [('other', SHA), (SHA, 'other')]:
+            with self.assertRaises(ValueError):
+                check(SHA, main, tag, run, jobs)
+        for missing in [[], jobs[:-1], jobs + [dict(name='extra', conclusion='skipped')]]:
+            with self.assertRaises(ValueError):
+                check(SHA, SHA, SHA, run, missing)
+        for state in ['cancelled', 'skipped', 'failure', None]:
+            with self.assertRaises(ValueError):
+                check(SHA, SHA, SHA, run, [{**jobs[0], 'conclusion': state}, *jobs[1:]])
+
+    def test_dependency_policy(self):
+        release['check_dependencies']('extension_host v1.0.0\nedit_prediction_types v0.1.0\nlsp v0.1.0')
+        for name in ('agent', 'agent_ui', 'copilot', 'language_model', 'prompt_store', 'acp_thread',
+                     'cloud_llm_client', 'anthropic', 'open_ai', 'web_search_providers', 'zeta_prompt'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                release['check_dependencies'](f'workspace v1.0.0\n{name} v0.1.0 (*)')
+        with self.assertRaises(ValueError):
+            release['check_dependencies']('')
+
+    def test_api_guard(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'crates/zed').mkdir(parents=True)
+            (root / 'crates/zed/Cargo.toml').write_text(
+                '[package]\nversion="0.0.1"\ndefault-run="worms"\n[package.metadata.bundle-stable]\nname="Worms"\n')
+            runs = [dict(id=8, head_sha=SHA, head_branch='main', event='push', status='completed', conclusion='success')]
+            jobs = [dict(name=name, conclusion='success') for name in release['JOBS']]
+            replies = {'commits/main': {'sha': SHA}, f'commits/refs/tags/{TAG}': {'sha': SHA},
+                       f'actions/workflows/ci.yml/runs?event=push&branch=main&head_sha={SHA}&per_page=1': {'workflow_runs': runs},
+                       'actions/runs/8/jobs?filter=latest&per_page=100': {'total_count': len(jobs), 'jobs': jobs}}
+            def query(args):
+                self.assertEqual(args[:2], ['gh', 'api'])
+                return json.dumps(replies[args[2].removeprefix('repos/test/editor/')]).encode()
+            with patch.dict(os.environ, GITHUB_SHA=SHA, GITHUB_REPOSITORY='test/editor'), \
+                    patch.dict(release['guard'].__globals__, ROOT=root), patch.object(subprocess, 'check_output', query):
+                release['guard'](TAG)
+                jobs.pop()
+                with self.assertRaisesRegex(ValueError, 'Incomplete'):
+                    release['guard'](TAG)
+                runs.clear()
+                with self.assertRaisesRegex(ValueError, 'No main'):
+                    release['guard'](TAG)
+
+    def test_draft(self):
+        for scenario in ('existing', 'corrupt', 'tampered', 'moved', 'valid'):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                dist = root / 'dist'
+                dist.mkdir()
+                for target in release['TARGETS']:
+                    (dist / release['filename'](target, TAG)).write_bytes(b'archive')
+                commands = []
+                def gh(args, **kwargs):
+                    commands.append(args[1:3])
+                    if args[1] == 'api':
+                        return TAG if scenario == 'existing' else ''
+                    if args[2] == 'create':
+                        self.assertIn('--draft', args)
+                        self.assertIn('--verify-tag', args)
+                    elif args[2] == 'download':
+                        output = Path(args[args.index('--dir') + 1])
+                        shutil.copytree(dist, output, dirs_exist_ok=True)
+                        if scenario == 'corrupt':
+                            (output / 'SHA256SUMS').write_text('wrong')
+                        if scenario == 'tampered':
+                            (output / release['filename']('macos-arm64', TAG)).write_bytes(b'changed')
+                    elif args[2] == 'edit':
+                        self.assertIn('--draft=false', args)
+                    else:
+                        self.fail(str(args))
+                    return ''
+                with patch.dict(os.environ, GITHUB_SHA=SHA, GITHUB_REPOSITORY='test/editor'), \
+                        patch.dict(release['publish'].__globals__, ROOT=root), \
+                        patch.object(subprocess, 'check_output', gh), \
+                        patch.dict(release['publish'].__globals__, guard=unittest.mock.Mock(
+                            side_effect=[None, ValueError('moved') if scenario == 'moved' else None])):
+                    if scenario == 'valid':
+                        release['publish'](TAG)
+                    else:
+                        with self.assertRaises(ValueError):
+                            release['publish'](TAG)
+                self.assertEqual(['release', 'edit'] in commands, scenario == 'valid')
+                self.assertEqual(['release', 'create'] in commands, scenario != 'existing')
+
+    def test_asset_set(self):
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            files = [directory / release['filename'](target, TAG) for target in release['TARGETS']]
+            for file in files:
+                file.write_bytes(b'example package')
+            release['checksums'](directory, TAG)
+            subprocess.run(['shasum', '-a', '256', '-c', 'SHA256SUMS'], cwd=directory, check=True)
+            files[0].write_bytes(b'changed')
+            self.assertNotEqual(subprocess.run(['shasum', '-a', '256', '-c', 'SHA256SUMS'],
+                                               cwd=directory, capture_output=True).returncode, 0)
+            (directory / 'SHA256SUMS').unlink()
+            extra = directory / 'extra'
+            extra.touch()
+            with self.assertRaises(ValueError):
+                release['checksums'](directory, TAG)
+            extra.unlink()
+            files[-1].unlink()
+            with self.assertRaises(ValueError):
+                release['checksums'](directory, TAG)
+
+    def test_layout_and_smoke(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for target in release['TARGETS']:
+                editor, launcher = release['executables'](root, target)
+                for path in [editor, launcher]:
+                    path.parent.mkdir(exist_ok=True, parents=True)
+                    path.write_text('#!/bin/sh\necho "Worms 0.0.1 – demo"\n')
+                    path.chmod(0o755)
+                release['smoke'](root, target, TAG)
+                launcher.write_text('#!/bin/sh\necho "Worms 0.0.10"\n')
+                with self.assertRaises(ValueError):
+                    release['smoke'](root, target, TAG)
+                launcher.write_text('#!/bin/sh\necho "Zed 0.0.1"\n')
+                with self.assertRaises(ValueError):
+                    release['smoke'](root, target, TAG)
+
+    def test_linux_archive(self):
+        import tarfile
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / 'source'
+            build = source / 'target/release-fast'
+            build.mkdir(parents=True)
+            for binary in ['worms', 'cli']:
+                path = build / binary
+                path.write_text('#!/bin/sh\necho "Worms 0.0.1"\n')
+                path.chmod(0o755)
+            for name in ['LICENSE-APACHE', 'LICENSE-GPL', 'assets/licenses.md', 'crates/zed/resources/app-icon.png']:
+                path = source / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('fixture')
+            with patch.dict(release['package'].__globals__, ROOT=source):
+                archive = release['package']('linux-x86_64', TAG)
+                with tarfile.open(archive) as stream:
+                    members = stream.getnames()
+                    for expected in ['Worms/bin/ww', 'Worms/libexec/worms-editor', 'Worms/LICENSE-GPL',
+                                     'Worms/LICENSE-APACHE', 'Worms/licenses.md', 'Worms/worms.png']:
+                        self.assertIn(expected, members)
+
+    def test_windows_archive(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder)
+            for name in ['LICENSE-APACHE', 'LICENSE-GPL', 'assets/licenses.md',
+                         'crates/zed/resources/windows/app-icon.ico', 'target/release-fast/worms.exe',
+                         'target/release-fast/cli.exe', 'target/release-fast/conpty.dll',
+                         'target/release-fast/x64/OpenConsole.exe', 'target/release-fast/arm64/OpenConsole.exe']:
+                path = source / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('fixture')
+            def check_extracted(root, target, tag):
+                for file in release['executables'](root, target):
+                    self.assertTrue(file.is_file())
+            with patch.dict(release['package'].__globals__, ROOT=source, smoke=check_extracted):
+                archive = release['package']('windows-x86_64', TAG)
+                with zipfile.ZipFile(archive) as stream:
+                    for name in ['Worms.exe', 'bin/ww.exe', 'Worms.ico', 'licenses.md', 'conpty.dll',
+                                 'x64/OpenConsole.exe', 'arm64/OpenConsole.exe']:
+                        self.assertIn(f'Worms/{name}', stream.namelist())
+                (source / 'target/release-fast/conpty.dll').unlink()
+                with self.assertRaises(FileNotFoundError):
+                    release['package']('windows-x86_64', TAG)
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'requires macOS signing tools')
+    def test_macos_package(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder)
+            build = source / 'target/release-fast'
+            build.mkdir(parents=True)
+            for name in ('LICENSE-APACHE', 'LICENSE-GPL', 'crates/zed/resources/app-icon@2x.png'):
+                (source / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / name, source / name)
+            (source / 'assets').mkdir()
+            (source / 'assets/licenses.md').write_text('fixture')
+            manifest = source / 'crates/zed/Cargo.toml'
+            manifest.write_text('[package.metadata.bundle-stable]\nidentifier="org.example.Worms"\nosx_minimum_system_version="12.0"\n')
+            for name in ('worms', 'cli'):
+                subprocess.run(['xcrun', 'clang', '-x', 'c', '-', '-o', build / name], check=True,
+                               input=b'#include <stdio.h>\nint main(){puts("Worms 0.0.1 fixture");return 0;}')
+            with patch.dict(release['package'].__globals__, ROOT=source):
+                archive = release['package']('macos-arm64', TAG)
+            subprocess.run(['ditto', '-x', '-k', archive, source / 'output'], check=True)
+            app = source / 'output/Worms.app'
+            subprocess.run(['codesign', '--verify', '--deep', '--strict', app], check=True)
+            info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
+            self.assertEqual(info['CFBundleShortVersionString'], TAG[1:])
+            self.assertEqual(info['CFBundleExecutable'], 'worms')
+            self.assertEqual(info['CFBundleIdentifier'], 'org.example.Worms')
+            self.assertTrue((app / 'Contents/Resources' / info['CFBundleIconFile']).is_file())
+
+    def test_macos_layout(self):
+        editor, launcher = release['executables'](Path('.'), 'macos-arm64')
+        self.assertEqual(editor.as_posix(), 'Worms.app/Contents/MacOS/worms')
+        self.assertEqual(launcher.as_posix(), 'Worms.app/Contents/MacOS/cli')
+
+    def test_workflow_boundaries(self):
+        directory = ROOT / '.github/workflows'
+        self.assertEqual({p.name for p in directory.glob('*.yml')},
+                         {'ci.yml', 'release.yml', 'publish-wiki.yml'})
+        ci = (directory / 'ci.yml').read_text()
+        publish = (directory / 'release.yml').read_text()
+        self.assertIn('pull_request:', ci)
+        self.assertIn('branches: [main]', ci)
+        self.assertNotIn('contents: write', ci)
+        self.assertEqual(publish.count('contents: write'), 1)
+        self.assertNotIn('pull_request:', publish)
+        self.assertIn('tags:', publish)
+        self.assertIn('needs: package', publish)
+        self.assertIn('script/desktop-release dependencies', publish)
+        self.assertIn('script/desktop-release publish', publish)
+        self.assertIn('ReleaseTests.test_macos_package', ci)
+        for text in [ci, publish]:
+            self.assertNotRegex(text, r'namespace-profile|self-hosted|pull_request_target')
+            for line in text.splitlines():
+                if 'uses:' in line:
+                    self.assertRegex(line, r'@[a-f0-9]{40}\b')
+
+
+if __name__ == '__main__':
+    unittest.main()
