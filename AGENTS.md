@@ -4,7 +4,9 @@ Own the requested work end to end. Make routine decisions, parallelize independe
 
 ## Develop
 
-- Work on a feature branch. Link the milestone issues in one PR for the release.
+- Every issue must have a release milestone. Assign it before starting work.
+- Every PR must link at least one issue. In the description, use `Closes #123` for each issue the merge completes and `Refs #123` for unfinished work.
+- Work on a feature branch. Use one PR per release.
 - Keep Worms account-free and free of built-in AI. Preserve Zed extension and language-server compatibility, Git, SSH, Vim and `ww`.
 - Prefer `name.rs` over `mod.rs`. Avoid panics. Propagate or log errors instead of discarding them with `let _ =`.
 - Avoid reentrant GPUI entity updates. Use GPUI executor timers in tests.
