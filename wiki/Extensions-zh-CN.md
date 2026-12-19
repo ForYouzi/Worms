@@ -1,6 +1,6 @@
 # 语言与扩展
 
-[[English|Extensions]]
+[English](https://github.com/ForYouzi/Worms/wiki/Extensions)
 
 ## 安装扩展
 

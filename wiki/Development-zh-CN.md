@@ -1,6 +1,6 @@
 # 构建与运行
 
-[[English|Development]]
+[English](https://github.com/ForYouzi/Worms/wiki/Development)
 
 ## 准备系统
 
@@ -18,7 +18,7 @@
 
 修改工作区后，运行 `cargo test --locked -p workspace` 进行测试，运行 `./script/clippy -p workspace` 检查代码。请将包名换成实际修改的包。界面更改应测试键盘和鼠标操作，并附上不含私人路径的截图。性能更改应说明工作负载、构建配置和测量结果。
 
-文档检查方法见[[发布 Wiki|Publishing-zh-CN]]。
+文档检查方法见[发布 Wiki](https://github.com/ForYouzi/Worms/wiki/Publishing-zh-CN)。
 
 ## 比较本地构建
 

@@ -1,6 +1,6 @@
 # Languages and extensions
 
-[[简体中文|Extensions-zh-CN]]
+[简体中文](https://github.com/ForYouzi/Worms/wiki/Extensions-zh-CN)
 
 ## Install an extension
 

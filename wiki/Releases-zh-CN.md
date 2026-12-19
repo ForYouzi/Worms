@@ -1,6 +1,6 @@
 # 桌面版发布
 
-[[English|Releases]]
+[English](https://github.com/ForYouzi/Worms/wiki/Releases)
 
 ## 检查构建
 

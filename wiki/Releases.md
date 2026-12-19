@@ -1,6 +1,6 @@
 # Desktop releases
 
-[[简体中文|Releases-zh-CN]]
+[简体中文](https://github.com/ForYouzi/Worms/wiki/Releases-zh-CN)
 
 ## Check the build
 
