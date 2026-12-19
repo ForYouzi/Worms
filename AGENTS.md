@@ -6,13 +6,14 @@ Own the requested work end to end. Make routine decisions, parallelize independe
 
 - Work on a feature branch. Link the milestone issues in one PR for the release.
 - Keep Worms account-free and free of built-in AI. Preserve Zed extension and language-server compatibility, Git, SSH, Vim and `ww`.
-- Reuse existing Rust and GPUI patterns. Propagate errors, avoid panics, and never update a GPUI entity while it is already borrowed.
+- Prefer `name.rs` over `mod.rs`. Avoid panics. Propagate or log errors instead of discarding them with `let _ =`.
+- Avoid reentrant GPUI entity updates. Use GPUI executor timers in tests.
 - Update both languages in `wiki/` when behavior changes. Never edit the published Wiki directly.
 
 ## Verify and ship
 
 - Run `cargo run --locked -p zed` to launch Worms. On macOS without the Metal compiler, add `--features gpui_platform/runtime_shaders`.
 - Test changed crates with `cargo test --locked -p <crate>`. Run `cargo fmt --all -- --check`, `./script/clippy --locked -p <crate>`, `script/desktop-release dependencies` and `script/test-wiki`. Exercise changed UI in the app.
-- Commit focused changes. Use an imperative PR title and end the PR body with `Release Notes:` and one bullet. Include test results.
+- Keep commits focused. Use an imperative PR title without a commit prefix or trailing punctuation. Include test results, then `Release Notes:` with one bullet.
 - When shipping is requested, merge only the reviewed head after all required checks pass. Verify main CI and Wiki publication before pushing a matching `vX.Y.Z` tag. Verify release assets and checksums.
 - Clean up task-owned builds, temporary files and processes. Keep shared caches, credentials and unmerged work.
