@@ -496,12 +496,13 @@ mod tests {
         }
     }
 
-    /// Official Apollo palettes, copied from the upstream `apollo.json` and
-    /// `apollo-light.json` sources.
+    /// Upstream `apollo.json` and `apollo-light.json` palettes with Worms tab colors.
     struct ApolloPalette {
         name: &'static str,
         appearance: Appearance,
         canvas: &'static str,
+        active_tab_fill: &'static str,
+        active_tab_ink: &'static str,
         text_primary: &'static str,
         text_secondary: &'static str,
         text_inactive: &'static str,
@@ -521,6 +522,8 @@ mod tests {
         name: "Apollo Dark",
         appearance: Appearance::Dark,
         canvas: "#141617",
+        active_tab_fill: "#fab529",
+        active_tab_ink: "#141617",
         text_primary: "#cfbc97",
         text_secondary: "#d5c4a1",
         // The official #928374 is only 4.47:1 on the #1d2021 surface, so inactive
@@ -546,6 +549,8 @@ mod tests {
         name: "Apollo Light",
         appearance: Appearance::Light,
         canvas: "#f9f5d7",
+        active_tab_fill: "#8a5200",
+        active_tab_ink: "#ffffff",
         text_primary: "#3c3836",
         text_secondary: "#504945",
         text_inactive: "#665c54",
@@ -751,9 +756,19 @@ mod tests {
                     palette.canvas,
                 ),
                 (
+                    "tab_bar.background",
+                    colors.tab_bar_background,
+                    palette.canvas,
+                ),
+                (
+                    "tab.inactive_background",
+                    colors.tab_inactive_background,
+                    palette.canvas,
+                ),
+                (
                     "tab.active_background",
                     colors.tab_active_background,
-                    palette.canvas,
+                    palette.active_tab_fill,
                 ),
                 (
                     "editor.foreground",
@@ -841,10 +856,39 @@ mod tests {
                 colors.toolbar_background,
                 colors.terminal_background,
             ];
+            // Selected tabs use dedicated ink instead of ordinary UI text.
+            let active_tab = colors.tab_active_background;
+            let tab_contrasts = [
+                (
+                    "active tab text",
+                    color(palette.active_tab_ink)?,
+                    active_tab,
+                    MINIMUM_TEXT_CONTRAST,
+                ),
+                (
+                    "inactive tab text.placeholder",
+                    colors.text_placeholder,
+                    colors.tab_inactive_background,
+                    MINIMUM_TEXT_CONTRAST,
+                ),
+                (
+                    "active tab on tab bar",
+                    active_tab,
+                    colors.tab_bar_background,
+                    MINIMUM_CONTROL_CONTRAST,
+                ),
+            ];
+            for (role, foreground, background, minimum) in tab_contrasts {
+                let ratio = contrast_ratio(composite(foreground, background), background.into());
+                ensure!(
+                    ratio >= minimum,
+                    "{}: {role} contrast {ratio:.2}",
+                    palette.name
+                );
+            }
             let ui_surfaces = [
                 colors.tab_bar_background,
                 colors.tab_inactive_background,
-                colors.tab_active_background,
                 colors.editor_subheader_background,
                 colors.element_background,
                 colors.element_hover,

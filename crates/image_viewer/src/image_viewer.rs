@@ -587,7 +587,9 @@ impl Item for ImageView {
     fn tab_content(&self, params: TabContentParams, _window: &Window, cx: &App) -> AnyElement {
         let project_path = self.image_item.read(cx).project_path(cx);
 
-        let label_color = if ItemSettings::get_global(cx).git_status {
+        let label_color = if let Some(ink) = params.selected_color() {
+            ink
+        } else if ItemSettings::get_global(cx).git_status {
             let git_status = self
                 .project
                 .read(cx)

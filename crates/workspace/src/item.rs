@@ -130,8 +130,11 @@ pub enum ItemEvent {
 pub struct TabContentParams {
     pub detail: Option<usize>,
     pub selected: bool,
+    /// Foreground for the pane strip. Selected tabs keep this color for contrast
+    /// even when the pane loses focus. Pickers leave it unset.
+    pub strip_color: Option<Color>,
     pub preview: bool,
-    /// Tab content should be deemphasized when active pane does not have focus.
+    /// Dim unselected tabs when the pane lacks focus, even with a strip color.
     pub deemphasized: bool,
     /// Maximum character length for the title. None = use the item's own default (typically MAX_TAB_TITLE_LEN).
     pub max_title_len: Option<usize>,
@@ -139,15 +142,17 @@ pub struct TabContentParams {
 }
 
 impl TabContentParams {
+    pub fn selected_color(&self) -> Option<Color> {
+        self.strip_color.filter(|_| self.selected)
+    }
+
     /// Returns the text color to be used for the tab content.
     pub fn text_color(&self) -> Color {
-        if self.deemphasized {
-            if self.selected {
-                Color::Muted
-            } else {
-                Color::Hidden
-            }
-        } else if self.selected {
+        if self.deemphasized && !self.selected {
+            Color::Hidden
+        } else if let Some(color) = self.strip_color {
+            color
+        } else if self.selected && !self.deemphasized {
             Color::Default
         } else {
             Color::Muted

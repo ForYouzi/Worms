@@ -837,19 +837,23 @@ impl Item for BufferDiagnosticsEditor {
 
         h_flex()
             .gap_1()
-            .child(label)
+            .child(label.color(params.text_color()))
             .when(error_count == 0 && warning_count == 0, |parent| {
                 parent.child(
-                    h_flex()
-                        .gap_1()
-                        .child(Icon::new(IconName::Check).color(Color::Success)),
+                    h_flex().gap_1().child(
+                        Icon::new(IconName::Check)
+                            .color(params.selected_color().unwrap_or(Color::Success)),
+                    ),
                 )
             })
             .when(error_count > 0, |parent| {
                 parent.child(
                     h_flex()
                         .gap_1()
-                        .child(Icon::new(IconName::XCircle).color(Color::Error))
+                        .child(
+                            Icon::new(IconName::XCircle)
+                                .color(params.selected_color().unwrap_or(Color::Error)),
+                        )
                         .child(Label::new(error_count.to_string()).color(params.text_color())),
                 )
             })
@@ -857,7 +861,10 @@ impl Item for BufferDiagnosticsEditor {
                 parent.child(
                     h_flex()
                         .gap_1()
-                        .child(Icon::new(IconName::Warning).color(Color::Warning))
+                        .child(
+                            Icon::new(IconName::Warning)
+                                .color(params.selected_color().unwrap_or(Color::Warning)),
+                        )
                         .child(Label::new(warning_count.to_string()).color(params.text_color())),
                 )
             })

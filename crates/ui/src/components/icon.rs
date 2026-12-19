@@ -204,6 +204,22 @@ impl Icon {
         }
     }
 
+    /// Give built-in file glyphs a type-specific tint in inactive tabs. External
+    /// icon themes already supply their own full-color artwork.
+    pub fn tab_color(&self) -> Color {
+        let IconSource::Embedded(path) = &self.source else {
+            return Color::Muted;
+        };
+        match path.as_ref() {
+            "icons/file_icons/toml.svg" | "icons/file_icons/rust.svg" => Color::Error,
+            "icons/file_icons/nix.svg"
+            | "icons/file_icons/typescript.svg"
+            | "icons/file_icons/go.svg" => Color::Info,
+            "icons/file_icons/javascript.svg" | "icons/file_icons/python.svg" => Color::Accent,
+            _ => Color::Muted,
+        }
+    }
+
     pub fn color(mut self, color: Color) -> Self {
         self.color = color;
         self
@@ -334,6 +350,27 @@ impl RenderOnce for IconWithIndicator {
                         .child(indicator),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_tints_follow_the_bundled_glyph_not_external_file_names() {
+        assert_eq!(
+            Icon::from_path("icons/file_icons/toml.svg").tab_color(),
+            Color::Error
+        );
+        assert_eq!(
+            Icon::from_path("icons/file_icons/nix.svg").tab_color(),
+            Color::Info
+        );
+        assert_eq!(
+            Icon::from_path("/theme/icons/file_icons/nix.svg").tab_color(),
+            Color::Muted
+        );
     }
 }
 
