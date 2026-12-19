@@ -3775,7 +3775,12 @@ impl Pane {
         tab_count: usize,
         cx: &mut Context<Pane>,
     ) -> impl IntoElement {
-        let max_wrapped_height = Tab::container_height(cx) * MAX_WRAPPED_TAB_ROWS;
+        let available_rows = if unpinned_tabs.len() < tab_count {
+            MAX_WRAPPED_TAB_ROWS - 1.
+        } else {
+            MAX_WRAPPED_TAB_ROWS
+        };
+        let max_wrapped_height = Tab::container_height(cx) * available_rows;
         h_flex()
             .id("unpinned tabs")
             .map(|this| {
@@ -3803,7 +3808,7 @@ impl Pane {
     ) -> impl IntoElement {
         div()
             .id("tab_bar_drop_target")
-            .min_w_6()
+            .when(!self.wrap_tabs, |this| this.min_w_6())
             .h(Tab::container_height(cx))
             .flex_grow_1()
             .when(self.wrap_tabs, |this| {
@@ -9060,6 +9065,18 @@ mod tests {
             "rows beyond the third should scroll vertically"
         );
         assert_tab_in_view(cx, "TAB-39", &scroll_handle);
+
+        set_pinned_tabs_separate_row(cx, true);
+        pane.update_in(cx, |pane, window, cx| pane.pin_tab_at(0, window, cx));
+        cx.run_until_parked();
+        let pinned = cx.debug_bounds("pinned_tabs_row").expect("pinned row");
+        assert!(
+            scroll_handle.bounds().size.height + pinned.size.height <= tab_height * 3.,
+            "the pinned row counts toward the three-row limit"
+        );
+        assert_tab_in_view(cx, "TAB-39", &scroll_handle);
+        set_pinned_tabs_separate_row(cx, false);
+        cx.run_until_parked();
 
         pane.update_in(cx, |pane, window, cx| {
             pane.activate_item(0, true, true, window, cx);
