@@ -47,8 +47,8 @@ use std::{
 use theme_settings::ThemeSettings;
 use ui::{
     ContextMenu, ContextMenuEntry, ContextMenuItem, DecoratedIcon, IconButtonShape, IconDecoration,
-    IconDecorationKind, Indicator, PopoverMenu, PopoverMenuHandle, Tab, TabBar, TabPosition,
-    Tooltip, prelude::*, right_click_menu,
+    IconDecorationKind, Indicator, PopoverMenu, PopoverMenuHandle, Tab, TabBar, Tooltip,
+    prelude::*, right_click_menu,
 };
 use util::{
     ResultExt, debug_panic, markdown::MarkdownInlineCode, maybe, paths::PathStyle,
@@ -2819,14 +2819,13 @@ impl Pane {
     fn tab_icon_element(
         &self,
         item: &dyn ItemHandle,
-        is_active: bool,
+        active_colors: Option<(gpui::Hsla, gpui::Hsla)>,
         window: &Window,
         cx: &App,
     ) -> Option<AnyElement> {
-        let icon = item
-            .tab_icon(window, cx)?
-            .size(IconSize::Small)
-            .color(Color::Muted);
+        let icon = item.tab_icon(window, cx)?;
+        let color = active_colors.map_or_else(|| icon.tab_color(), |(_, ink)| Color::Custom(ink));
+        let icon = icon.size(IconSize::Medium).color(color);
 
         let item_diagnostic = item
             .project_path(cx)
@@ -2836,11 +2835,8 @@ impl Pane {
             return Some(icon.into_any_element());
         };
 
-        let knockout_item_color = if is_active {
-            cx.theme().colors().tab_active_background
-        } else {
-            cx.theme().colors().tab_bar_background
-        };
+        let knockout_item_color =
+            active_colors.map_or(cx.theme().colors().tab_bar_background, |(fill, _)| fill);
 
         let (icon_decoration, icon_color) = if matches!(diagnostic, &DiagnosticSeverity::ERROR) {
             (IconDecorationKind::X, Color::Error)
@@ -2853,7 +2849,7 @@ impl Pane {
                 icon,
                 Some(
                     IconDecoration::new(icon_decoration, knockout_item_color, cx)
-                        .color(icon_color.color(cx))
+                        .color(active_colors.map_or_else(|| icon_color.color(cx), |(_, ink)| ink))
                         .position(Point {
                             x: px(-2.),
                             y: px(-2.),
@@ -2879,10 +2875,13 @@ impl Pane {
             .map(|id| id == item.item_id())
             .unwrap_or(false);
 
+        let active_colors = is_active.then(|| Tab::active_colors(cx));
+        let ink = active_colors.map(|(_, ink)| Color::Custom(ink));
         let label = item.tab_content(
             TabContentParams {
                 detail: Some(detail),
                 selected: is_active,
+                strip_color: Some(ink.unwrap_or_else(|| inactive_tab_color(cx))),
                 preview: is_preview,
                 deemphasized: !self.has_focus(window, cx),
                 max_title_len: None,
@@ -2892,24 +2891,37 @@ impl Pane {
             cx,
         );
 
-        let icon = self.tab_icon_element(item, is_active, window, cx);
+        let icon = self.tab_icon_element(item, active_colors, window, cx);
 
         let settings = ItemSettings::get_global(cx);
         let close_side = &settings.close_position;
         let show_close_button = &settings.show_close_button;
-        let indicator = render_item_indicator(item.boxed_clone(), cx);
+        let indicator = render_item_indicator(item.boxed_clone(), cx).map(|indicator| match ink {
+            Some(color) if indicator.color == Color::Warning => {
+                Indicator::icon(Icon::new(IconName::Warning)).color(color)
+            }
+            Some(color) => indicator.color(color),
+            None => indicator,
+        });
         let tab_tooltip_content = item.tab_tooltip_content(cx);
         let item_id = item.item_id();
-        let is_first_item = ix == 0;
-        let is_last_item = ix == self.items.len() - 1;
         let is_pinned = self.is_tab_pinned(ix);
-        let position_relative_to_active_item = ix.cmp(&self.active_item_index);
 
+        let style_action = |button: IconButton| {
+            button.icon_color(ink.unwrap_or(Color::Muted)).when_some(
+                active_colors,
+                |button, (fill, ink)| {
+                    button
+                        .hover_background(ink)
+                        .hover_color(Color::Custom(fill))
+                },
+            )
+        };
         let read_only_toggle = |toggleable: bool| {
             IconButton::new("toggle_read_only", IconName::FileLock)
                 .size(ButtonSize::None)
                 .shape(IconButtonShape::Square)
-                .icon_color(Color::Muted)
+                .map(style_action)
                 .icon_size(IconSize::Small)
                 .disabled(!toggleable)
                 .tooltip(move |_, cx| {
@@ -2936,13 +2948,6 @@ impl Pane {
         let capability = item.capability(cx);
         let can_toggle_read_only = item.read_only_toggle_buffer(cx).is_some();
         let tab = Tab::new(ix)
-            .position(if is_first_item {
-                TabPosition::First
-            } else if is_last_item {
-                TabPosition::Last
-            } else {
-                TabPosition::Middle(position_relative_to_active_item)
-            })
             .close_side(match close_side {
                 ClosePosition::Left => ui::TabCloseSide::Start,
                 ClosePosition::Right => ui::TabCloseSide::End,
@@ -3036,7 +3041,7 @@ impl Pane {
                     end_slot_tooltip_text = "Unpin Tab";
                     IconButton::new("unpin tab", IconName::Pin)
                         .shape(IconButtonShape::Square)
-                        .icon_color(Color::Muted)
+                        .map(style_action)
                         .size(ButtonSize::None)
                         .icon_size(IconSize::Small)
                         .on_click(cx.listener(move |pane, _, window, cx| {
@@ -3056,7 +3061,7 @@ impl Pane {
                         ShowCloseButton::Hidden => return this,
                     }
                     .shape(IconButtonShape::Square)
-                    .icon_color(Color::Muted)
+                    .map(style_action)
                     .size(ButtonSize::None)
                     .icon_size(IconSize::Small)
                     .on_click(cx.listener(move |pane, _, window, cx| {
@@ -5185,13 +5190,29 @@ pub fn render_item_indicator(item: Box<dyn ItemHandle>, cx: &App) -> Option<Indi
     })
 }
 
+fn inactive_tab_color(cx: &App) -> Color {
+    let colors = cx.theme().colors();
+    if ui::utils::calculate_contrast_ratio(colors.text_placeholder, colors.tab_bar_background)
+        >= 4.5
+    {
+        Color::Placeholder
+    } else {
+        Color::Muted
+    }
+}
+
 impl Render for DraggedTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ui_font = ThemeSettings::get_global(cx).ui_font.clone();
+        let active_colors = self.is_active.then(|| Tab::active_colors(cx));
         let label = self.item.tab_content(
             TabContentParams {
                 detail: Some(self.detail),
-                selected: false,
+                selected: self.is_active,
+                strip_color: Some(
+                    active_colors
+                        .map_or_else(|| inactive_tab_color(cx), |(_, ink)| Color::Custom(ink)),
+                ),
                 preview: false,
                 deemphasized: false,
                 max_title_len: None,
@@ -5203,7 +5224,7 @@ impl Render for DraggedTab {
         let icon =
             self.pane
                 .read(cx)
-                .tab_icon_element(self.item.as_ref(), self.is_active, window, cx);
+                .tab_icon_element(self.item.as_ref(), active_colors, window, cx);
         Tab::new("")
             .toggle_state(self.is_active)
             .children(icon)
@@ -8996,6 +9017,76 @@ mod tests {
     }
 
     #[gpui::test]
+    fn tab_icons_default_on_and_respect_user_settings(cx: &mut TestAppContext) {
+        init_test(cx);
+        cx.read(|cx| assert!(ItemSettings::get_global(cx).file_icons));
+        cx.update_global(|store: &mut SettingsStore, cx| {
+            store.update_user_settings(cx, |settings| {
+                settings.tabs.get_or_insert_default().file_icons = Some(false);
+            });
+        });
+        cx.read(|cx| assert!(!ItemSettings::get_global(cx).file_icons));
+    }
+
+    #[test]
+    fn selected_tab_ink_does_not_leak_into_the_switcher() {
+        let mut params = TabContentParams {
+            selected: true,
+            ..Default::default()
+        };
+        assert_eq!(params.text_color(), Color::Default);
+        params.strip_color = Some(Color::Custom(gpui::black()));
+        params.deemphasized = true;
+        assert_eq!(params.text_color(), Color::Custom(gpui::black()));
+        assert_eq!(params.selected_color(), params.strip_color);
+        params.selected = false;
+        assert_eq!(params.selected_color(), None);
+        assert_eq!(params.text_color(), Color::Hidden);
+        params.deemphasized = false;
+        assert_eq!(params.text_color(), Color::Custom(gpui::black()));
+    }
+
+    #[gpui::test]
+    async fn test_tab_conflict_indicator_is_distinct_from_dirty_dot(cx: &mut TestAppContext) {
+        init_test(cx);
+        let project = Project::test(FakeFs::new(cx.executor()), None, cx).await;
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| Workspace::test_new(project, window, cx));
+        let pane = workspace.read_with(cx, |workspace, _| workspace.active_pane().clone());
+
+        pane.update_in(cx, |pane, window, cx| {
+            let item = cx.new(|cx| TestItem::new(cx).with_label("Conflict").with_conflict(true));
+            pane.add_item(Box::new(item), false, false, None, window, cx);
+        });
+        add_labeled_item(&pane, "Dirty", true, cx);
+        cx.run_until_parked();
+
+        let tab_dot = |cx: &mut VisualTestContext, selector: &'static str| {
+            let tab = cx.debug_bounds(selector).expect("tab should render");
+            cx.update(|window, _| {
+                let bounds = tab.scale(window.scale_factor());
+                window
+                    .painted_quads()
+                    .into_iter()
+                    .find(|quad| {
+                        quad.corner_radii != Default::default()
+                            && bounds.contains(&quad.bounds.center())
+                    })
+                    .map(|quad| quad.background)
+            })
+        };
+        let (ink, warning) = cx.read(|cx| (Tab::active_colors(cx).1, cx.theme().status().warning));
+        assert_eq!(tab_dot(cx, "TAB-1"), Some(ink.into()));
+        assert_eq!(tab_dot(cx, "TAB-0"), Some(warning.into()));
+
+        pane.update_in(cx, |pane, window, cx| {
+            pane.activate_item(0, true, true, window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(tab_dot(cx, "TAB-0"), None);
+    }
+
+    #[gpui::test]
     async fn test_wrapped_tab_bar_wraps_tabs_and_keeps_keyboard_history(cx: &mut TestAppContext) {
         init_test(cx);
         set_tab_bar_wrap(cx, true);
@@ -9171,20 +9262,22 @@ mod tests {
             cx.add_window_view(|window, cx| Workspace::test_new(project, window, cx));
         let pane = workspace.read_with(cx, |workspace, _| workspace.active_pane().clone());
 
-        cx.simulate_resize(size(px(300.), px(400.)));
+        // Keep both ends of the drag visible within the three-row viewport.
+        cx.simulate_resize(size(px(400.), px(400.)));
         for label in ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"] {
             add_labeled_item(&pane, label, false, cx);
         }
         cx.run_until_parked();
 
-        let tab_a_bounds = cx.debug_bounds("TAB-0").expect("tab A should render");
-        let tab_j_bounds = cx.debug_bounds("TAB-9").expect("tab J should render");
-        assert!(tab_j_bounds.top() > tab_a_bounds.top());
-
+        let scroll_handle = pane.read_with(cx, |pane, _| pane.tab_bar_scroll_handle.clone());
         pane.update_in(cx, |pane, window, cx| {
             pane.activate_item(0, true, true, window, cx);
         });
         cx.run_until_parked();
+        assert_tab_in_view(cx, "TAB-0", &scroll_handle);
+        assert_tab_in_view(cx, "TAB-9", &scroll_handle);
+        let tab_j_bounds = cx.debug_bounds("TAB-9").expect("tab J should render");
+        assert!(tab_j_bounds.top() > cx.debug_bounds("TAB-0").expect("tab A").top());
         cx.simulate_click(tab_j_bounds.center(), Modifiers::default());
         cx.run_until_parked();
         assert_item_labels(
@@ -9193,6 +9286,8 @@ mod tests {
             cx,
         );
 
+        assert_tab_in_view(cx, "TAB-0", &scroll_handle);
+        assert_tab_in_view(cx, "TAB-9", &scroll_handle);
         let tab_a_bounds = cx.debug_bounds("TAB-0").expect("tab A should render");
         let tab_j_bounds = cx.debug_bounds("TAB-9").expect("tab J should render");
         cx.simulate_event(MouseDownEvent {

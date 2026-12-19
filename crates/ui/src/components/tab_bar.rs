@@ -125,8 +125,7 @@ impl RenderOnce for TabBar {
             })
             .map(|this| {
                 if wrap {
-                    // Wrapped tabs draw their own row borders and manage their own
-                    // scrolling, so they only need the remaining width.
+                    // Wrapped tabs manage their own scrolling within the remaining width.
                     return this.child(div().flex_1().min_w_0().children(self.children));
                 }
                 this.child(

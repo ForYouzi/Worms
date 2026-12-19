@@ -486,7 +486,11 @@ impl Render for WatcherDebug {
                             WatcherTab::ScanExclusions => TabPosition::Last,
                         })
                         .toggle_state(self.active_tab == tab)
-                        .child(Label::new(tab.label()))
+                        .child(
+                            Label::new(tab.label()).when(self.active_tab == tab, |label| {
+                                label.color(Color::Custom(Tab::active_colors(cx).1))
+                            }),
+                        )
                         .on_click(
                             cx.listener(move |this, _, window, cx| {
                                 this.select_tab(tab, window, cx)

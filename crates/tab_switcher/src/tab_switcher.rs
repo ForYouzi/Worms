@@ -867,6 +867,7 @@ impl PickerDelegate for TabSwitcherDelegate {
         let tab_match = self.matches.get(ix)?;
 
         let params = TabContentParams {
+            strip_color: None,
             detail: Some(tab_match.detail),
             selected: true,
             preview: tab_match.preview,

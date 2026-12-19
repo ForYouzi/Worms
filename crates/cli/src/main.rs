@@ -622,7 +622,7 @@ mod tests {
 
     #[test]
     fn worms_launcher_reports_product_version() {
-        assert_eq!(VERSION, "0.0.1");
+        assert_eq!(VERSION, env!("CARGO_PKG_VERSION"));
     }
 
     #[test]
@@ -1555,7 +1555,11 @@ mod mac_os {
             assert_eq!(app.path(), dev_sibling_path);
             assert_eq!(
                 app.zed_version_string(),
-                format!("Worms 0.0.1 – {}", dev_sibling_path.display())
+                format!(
+                    "Worms {} – {}",
+                    env!("CARGO_PKG_VERSION"),
+                    dev_sibling_path.display()
+                )
             );
         }
 

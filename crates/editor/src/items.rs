@@ -770,7 +770,9 @@ impl Item for Editor {
     }
 
     fn tab_content(&self, params: TabContentParams, _: &Window, cx: &App) -> AnyElement {
-        let label_color = if ItemSettings::get_global(cx).git_status {
+        let label_color = if let Some(ink) = params.selected_color() {
+            ink
+        } else if ItemSettings::get_global(cx).git_status {
             self.buffer()
                 .read(cx)
                 .as_singleton()
@@ -791,9 +793,9 @@ impl Item for Editor {
                         params.selected,
                     ))
                 })
-                .unwrap_or_else(|| entry_label_color(params.selected))
+                .unwrap_or_else(|| params.text_color())
         } else {
-            entry_label_color(params.selected)
+            params.text_color()
         };
 
         let description = params.detail.and_then(|detail| {
@@ -829,6 +831,7 @@ impl Item for Editor {
                 })
                 .single_line()
                 .color(label_color)
+                .when(params.strip_color.is_some(), |label| label.buffer_font(cx))
                 .when(params.truncate_title_middle, |this| {
                     this.truncate_middle().flex_1()
                 })
@@ -843,7 +846,7 @@ impl Item for Editor {
                         .when(params.truncate_title_middle, |this| {
                             this.truncate_start().flex_shrink()
                         })
-                        .color(Color::Muted),
+                        .color(params.selected_color().unwrap_or(Color::Muted)),
                 )
             })
             .into_any_element()

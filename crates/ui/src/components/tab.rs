@@ -1,12 +1,53 @@
 use std::cmp::Ordering;
 
-use gpui::{AnyElement, IntoElement, Stateful};
+use gpui::{
+    AnyElement, Bounds, Hsla, IntoElement, PathBuilder, Point, Stateful, black, point, white,
+};
+use gpui_util::ResultExt as _;
 use smallvec::SmallVec;
 
 use crate::prelude::*;
+use crate::utils::calculate_contrast_ratio;
 
-const START_TAB_SLOT_SIZE: Pixels = px(12.);
-const END_TAB_SLOT_SIZE: Pixels = px(14.);
+fn contrasting_ink(fill: Hsla) -> Hsla {
+    if calculate_contrast_ratio(black(), fill) >= calculate_contrast_ratio(white(), fill) {
+        black()
+    } else {
+        white()
+    }
+}
+
+fn active_palette(colors: &theme::ThemeColors) -> (Hsla, Hsla) {
+    let bar = colors.tab_bar_background.alpha(1.);
+    let fill = [colors.tab_active_background, colors.text_accent]
+        .map(|color| color.alpha(1.))
+        .into_iter()
+        .find(|&color| calculate_contrast_ratio(color, bar) >= 3.)
+        .unwrap_or_else(|| contrasting_ink(bar));
+    let ink = if bar.l <= 0.15 && calculate_contrast_ratio(bar, fill) >= 4.5 {
+        bar
+    } else {
+        contrasting_ink(fill)
+    };
+    (fill, ink)
+}
+
+fn active_dimensions(tab_height: Pixels) -> (Pixels, Pixels) {
+    let height = (tab_height * 0.70).round();
+    (height, height * 4. / 9.)
+}
+
+fn active_shape(bounds: Bounds<Pixels>) -> [Point<Pixels>; 4] {
+    let (height, shift) = active_dimensions(bounds.size.height);
+    let shift = shift.min(bounds.size.width / 2.);
+    let top = bounds.center().y - height / 2.;
+    [
+        point(bounds.left() + shift, top),
+        point(bounds.right(), top),
+        point(bounds.right() - shift, top + height),
+        point(bounds.left(), top + height),
+    ]
+}
 
 /// The position of a [`Tab`] within a list of tabs.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -82,6 +123,11 @@ impl Tab {
         self
     }
 
+    /// The selected tab's opaque (fill, ink) pair, shared with its labels and controls.
+    pub fn active_colors(cx: &App) -> (Hsla, Hsla) {
+        active_palette(cx.theme().colors())
+    }
+
     pub fn content_height(cx: &App) -> Pixels {
         DynamicSpacing::Base32.px(cx) - px(1.)
     }
@@ -114,80 +160,63 @@ impl ParentElement for Tab {
 
 impl RenderOnce for Tab {
     #[allow(refining_impl_trait)]
-    fn render(self, _: &mut Window, cx: &mut App) -> Stateful<Div> {
+    fn render(self, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+        let action_size = IconSize::Small.square(window, cx);
         let colors = cx.theme().colors();
         let height = Tab::container_height(cx);
-        let (text_color, background, decoration) = if self.selected {
-            (
-                colors.text,
-                colors
-                    .tab_active_background
-                    .blend(colors.text_accent.opacity(0.1)),
-                div()
-                    .absolute()
-                    .left(px(1.))
-                    .top(px(4.))
-                    .bottom(px(4.))
-                    .w(px(3.))
-                    .bg(colors.text_accent),
-            )
+        let (_, cap_width) = active_dimensions(height);
+        let (fill, text_color) = if self.selected {
+            Self::active_colors(cx)
         } else {
-            (
-                colors.text_muted,
-                colors.tab_inactive_background,
-                div()
-                    .absolute()
-                    .right_0()
-                    .top((height - px(14.)) / 2.)
-                    .w_px()
-                    .h(px(14.))
-                    .bg(colors.border.opacity(0.8)),
-            )
+            (colors.tab_bar_background, colors.text_muted)
         };
 
-        let (start_slot, end_slot) = {
-            let start_slot = h_flex()
-                .size(START_TAB_SLOT_SIZE)
-                // Wrapped tabs lack the leading pixel of padding. Offset only the
-                // indicator so it clears the rail without shifting the label.
-                .when(
-                    self.wrapped && self.close_side == TabCloseSide::End,
-                    |slot| slot.relative().left(px(1.)),
-                )
-                .justify_center()
-                .children(self.start_slot);
-
-            let end_slot = h_flex()
-                .size(END_TAB_SLOT_SIZE)
-                .justify_center()
-                .children(self.end_slot);
-
-            match self.close_side {
-                TabCloseSide::End => (start_slot, end_slot),
-                TabCloseSide::Start => (end_slot, start_slot),
-            }
+        let start_slot = h_flex()
+            .flex_none()
+            .size(px(12.))
+            .justify_center()
+            .children(self.start_slot);
+        let end_slot = h_flex()
+            .flex_none()
+            .size(action_size)
+            .justify_center()
+            .children(self.end_slot);
+        let (start_slot, end_slot) = match self.close_side {
+            TabCloseSide::End => (start_slot, end_slot),
+            TabCloseSide::Start => (end_slot, start_slot),
         };
 
         self.div
             .relative()
             .h(height)
-            .bg(background)
+            .bg(colors.tab_bar_background)
             .when(!self.selected, |this| {
                 this.hover(|style| style.bg(colors.ghost_element_hover))
             })
-            // Reserve the former border space without moving the slots or label.
-            .pr_px()
-            .pb_px()
-            .when(!self.wrapped, |this| this.pl_px())
             .when(self.wrapped, |this| this.max_w_full().overflow_hidden())
             .cursor_pointer()
-            .child(decoration)
+            .when(self.selected, |this| {
+                this.child(
+                    gpui::canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, _| {
+                            let mut builder = PathBuilder::fill();
+                            builder.add_polygon(&active_shape(bounds), true);
+                            if let Some(path) = builder.build().log_err() {
+                                window.paint_path(path, fill);
+                            }
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+            })
             .child(
                 h_flex()
                     .group("")
                     .relative()
-                    .h(Tab::content_height(cx))
-                    .px(DynamicSpacing::Base04.px(cx))
+                    .h_full()
+                    .px(cap_width + DynamicSpacing::Base04.px(cx))
                     .gap(DynamicSpacing::Base04.rems(cx))
                     .text_color(text_color)
                     .child(start_slot)
@@ -254,33 +283,83 @@ impl Component for Tab {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Indicator;
-    use gpui::{Background, Bounds, Hsla, Modifiers, TestAppContext, point, size};
+    use crate::{IconButtonShape, Indicator};
+    use gpui::{Background, Modifiers, TestAppContext, rgb, size};
+
+    #[test]
+    fn active_shape_spans_the_tab_with_parallel_slashes() {
+        for scale in [1., 2.] {
+            let bounds = Bounds::new(point(px(15.), px(9.)), size(px(168.), px(26.)))
+                .map(|value| value * scale);
+            assert_eq!(
+                active_shape(bounds),
+                [
+                    point(px(23.), px(13.)),
+                    point(px(183.), px(13.)),
+                    point(px(175.), px(31.)),
+                    point(px(15.), px(31.)),
+                ]
+                .map(|corner| corner * scale)
+            );
+        }
+    }
+
+    #[test]
+    fn active_palette_prefers_readable_theme_colors_and_handles_low_contrast() {
+        let dark: Hsla = rgb(0x141516).into();
+        let gold: Hsla = rgb(0xfcb626).into();
+        let brown: Hsla = rgb(0x885300).into();
+        let gray: Hsla = rgb(0x777777).into();
+        for (bar, active, accent, expected) in [
+            (dark, gold.alpha(0.4), white(), (gold, dark)),
+            (white(), brown, black(), (brown, white())),
+            (dark, dark, gold.alpha(0.2), (gold, dark)),
+            (dark, dark, dark, (white(), dark)),
+            (white(), white(), white(), (black(), white())),
+            (dark, gray, gold, (gray, black())),
+        ] {
+            let colors = theme::ThemeColors {
+                tab_bar_background: bar,
+                tab_active_background: active,
+                text_accent: accent,
+                ..theme::ThemeColors::dark()
+            };
+            let (fill, ink) = active_palette(&colors);
+            assert_eq!((fill, ink), expected);
+            assert!(calculate_contrast_ratio(fill, bar) >= 3.);
+            assert!(calculate_contrast_ratio(ink, fill) >= 4.5);
+        }
+    }
 
     struct Tabs {
         wrapped: bool,
+        side: TabCloseSide,
     }
 
     impl Render for Tabs {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             theme_settings::setup_ui_font(window, cx);
+            let tab = |ix: usize, icon| {
+                let action = IconButton::new("action", icon)
+                    .shape(IconButtonShape::Square)
+                    .size(ButtonSize::None)
+                    .icon_size(IconSize::Small);
+                Tab::new(ix)
+                    .wrapped(self.wrapped)
+                    .close_side(self.side)
+                    .toggle_state(ix == 0)
+                    .start_slot::<Indicator>(Indicator::dot())
+                    .child(div().w(px(80.)))
+                    .end_slot(action)
+            };
             h_flex()
-                .child(
-                    Tab::new(0)
-                        .wrapped(self.wrapped)
-                        .toggle_state(true)
-                        .start_slot::<Indicator>(Indicator::dot()),
-                )
-                .child(
-                    Tab::new(1)
-                        .wrapped(self.wrapped)
-                        .position(TabPosition::Last),
-                )
+                .child(tab(0, IconName::Close))
+                .child(tab(1, IconName::Pin))
         }
     }
 
     #[gpui::test]
-    fn tab_rail_and_separator_survive_hover_in_both_layouts(cx: &mut TestAppContext) {
+    fn hover_keeps_both_slots_inside_the_slants_in_both_layouts(cx: &mut TestAppContext) {
         cx.update(|cx| {
             let settings = settings::SettingsStore::test(cx);
             cx.set_global(settings);
@@ -288,63 +367,64 @@ mod tests {
             theme_settings::adjust_ui_font_size(cx, |_| px(13.));
         });
 
-        for (wrapped, scale) in [(false, 1.), (false, 2.), (true, 1.), (true, 2.)] {
-            let (_, cx) = cx.add_window_view(|window, _| {
-                window.set_scale_factor(scale);
-                Tabs { wrapped }
-            });
-            let selected = cx.debug_bounds("TAB-0").expect("selected tab");
-            let inactive = cx.debug_bounds("TAB-1").expect("inactive tab");
-            let rail = Bounds::new(
-                selected.origin + point(px(1.), px(4.)),
-                size(px(3.), selected.size.height - px(8.)),
-            );
-            let separator = Bounds::new(
-                point(inactive.right() - px(1.), inactive.center().y - px(7.)),
-                size(px(1.), px(14.)),
-            );
-
-            for hovered in [selected, inactive] {
-                cx.simulate_mouse_move(hovered.center(), None, Modifiers::default());
-                cx.update(|window, cx| {
-                    let colors = cx.theme().colors();
-                    let quads = window.painted_quads();
-                    let assert_fill = |bounds: Bounds<Pixels>, color: Hsla| {
-                        let expected = window
-                            .pixel_snap_bounds(bounds)
-                            .scale(window.scale_factor());
-                        assert!(
-                            quads.iter().any(|quad| {
-                                quad.bounds == expected
-                                    && quad.background == Background::from(color)
-                            }),
-                            "missing {color:?} at {bounds:?} (wrapped: {wrapped})"
-                        );
-                    };
-                    assert_fill(rail, colors.text_accent);
-                    let dot_left = quads
-                        .iter()
-                        .filter(|quad| quad.corner_radii != Default::default())
-                        .map(|quad| quad.bounds.left())
-                        .min()
-                        .expect("dirty dot");
-                    assert!(dot_left >= (rail.right() + px(3.)).scale(window.scale_factor()));
-                    assert_fill(separator, colors.border.opacity(0.8));
-                    assert_fill(
-                        selected,
-                        colors
-                            .tab_active_background
-                            .blend(colors.text_accent.opacity(0.1)),
-                    );
-                    assert_fill(
-                        inactive,
-                        if hovered == inactive {
-                            colors.ghost_element_hover
-                        } else {
-                            colors.tab_inactive_background
-                        },
-                    );
+        use TabCloseSide::{End, Start};
+        for (side, scale) in [(Start, 1.), (Start, 2.), (End, 1.), (End, 2.)] {
+            let mut geometry = None;
+            for wrapped in [false, true] {
+                let (_, cx) = cx.add_window_view(|window, _| {
+                    window.set_scale_factor(scale);
+                    Tabs { wrapped, side }
                 });
+                let selected = cx.debug_bounds("TAB-0").expect("selected tab");
+                let inactive = cx.debug_bounds("TAB-1").expect("inactive tab");
+                assert_eq!(selected.size, inactive.size);
+                assert_eq!(selected.size.height, px(26.));
+                for hovered in [selected, inactive] {
+                    cx.simulate_mouse_move(hovered.center(), None, Modifiers::default());
+                    let close = cx.debug_bounds("ICON-Close").expect("close");
+                    let pin = cx.debug_bounds("ICON-Pin").expect("pin");
+                    cx.update(|window, cx| {
+                        let colors = cx.theme().colors();
+                        let (fill, ink) = Tab::active_colors(cx);
+                        assert!(calculate_contrast_ratio(fill, colors.tab_bar_background) >= 3.);
+                        assert!(calculate_contrast_ratio(ink, fill) >= 4.5);
+                        let quads = window.painted_quads();
+                        for (tab, action) in [(selected, close), (inactive, pin)] {
+                            let [left, _, right, _] = active_shape(tab);
+                            let dot = quads
+                                .iter()
+                                .find(|quad| {
+                                    quad.corner_radii != Default::default()
+                                        && quad.background == Background::from(colors.text)
+                                        && tab.scale(scale).contains(&quad.bounds.center())
+                                })
+                                .expect("dirty dot")
+                                .bounds
+                                .map(|value| px(value.0 / scale));
+                            let (leading, trailing) = match side {
+                                TabCloseSide::Start => (action, dot),
+                                TabCloseSide::End => (dot, action),
+                            };
+                            assert!(leading.left() >= left.x + px(2.));
+                            assert!(trailing.right() <= right.x - px(2.));
+                            let slots = (
+                                tab.size,
+                                action.origin - tab.origin,
+                                dot.center() - tab.origin,
+                            );
+                            assert_eq!(*geometry.get_or_insert(slots), slots);
+                            let background = if tab == inactive && hovered == inactive {
+                                colors.ghost_element_hover
+                            } else {
+                                colors.tab_bar_background
+                            };
+                            assert!(quads.iter().any(|quad| {
+                                quad.bounds == window.pixel_snap_bounds(tab).scale(scale)
+                                    && quad.background == Background::from(background)
+                            }));
+                        }
+                    });
+                }
             }
         }
     }
