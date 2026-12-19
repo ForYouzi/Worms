@@ -1591,6 +1591,62 @@ mod tests {
     gpui::actions!(test_keymap_file, [StringAction, InputAction]);
 
     #[test]
+    fn test_account_free_keymaps() -> anyhow::Result<()> {
+        for path in [
+            "keymaps/default-linux.json",
+            "keymaps/default-macos.json",
+            "keymaps/default-windows.json",
+            "keymaps/linux/jetbrains.json",
+            "keymaps/macos/jetbrains.json",
+            crate::VIM_KEYMAP_PATH,
+        ] {
+            let text = util::asset_str::<crate::SettingsAssets>(path);
+            let sections = KeymapFile::parse(&text)?;
+            let mut actions = Vec::new();
+            for section in &sections.0 {
+                assert!(!section.context.contains("CollabPanel"), "{path}");
+                assert!(!section.context.contains("ChannelModal"), "{path}");
+                for (_, action) in section.bindings() {
+                    if let Some((name, _)) =
+                        KeymapFile::parse_action_value(&action.0).expect("valid binding")
+                    {
+                        assert!(
+                            !matches!(
+                                name.as_str(),
+                                "onboarding::SignIn"
+                                    | "onboarding::OpenAccount"
+                                    | "workspace::FollowNextCollaborator"
+                                    | "workspace::Unfollow"
+                                    | "client::SignIn"
+                                    | "client::SignOut"
+                            ),
+                            "{path}: {name}"
+                        );
+                        assert!(
+                            !name.starts_with("collab_panel::")
+                                && !name.starts_with("channel_modal::"),
+                            "{path}: {name}"
+                        );
+                        actions.push(name.as_str());
+                    }
+                }
+            }
+            if path.starts_with("keymaps/default-") {
+                assert!(actions.contains(&"onboarding::Finish"), "{path}");
+                assert!(
+                    actions.contains(&"call_hierarchy::ShowIncomingCalls"),
+                    "{path}"
+                );
+                assert!(
+                    actions.contains(&"call_hierarchy::ToggleDirection"),
+                    "{path}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn can_deserialize_keymap_with_trailing_comma() {
         let json = indoc::indoc! {"[
               // Standard macOS bindings

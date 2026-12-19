@@ -9,6 +9,9 @@ use semver::Version;
 
 const ZED_DOCS_URL: &str = "https://zed.dev/docs";
 
+/// Plugin compatibility tracks the upstream API, independently of Worms releases.
+pub const ZED_COMPATIBILITY_VERSION: &str = "1.35.0";
+
 /// stable | dev | nightly | preview
 pub static RELEASE_CHANNEL_NAME: LazyLock<String> = LazyLock::new(|| {
     if cfg!(debug_assertions) {
@@ -44,10 +47,10 @@ pub static RELEASE_CHANNEL: LazyLock<ReleaseChannel> =
 #[cfg(target_os = "windows")]
 pub fn app_identifier() -> &'static str {
     match *RELEASE_CHANNEL {
-        ReleaseChannel::Dev => "Zed-Editor-Dev",
-        ReleaseChannel::Nightly => "Zed-Editor-Nightly",
-        ReleaseChannel::Preview => "Zed-Editor-Preview",
-        ReleaseChannel::Stable => "Zed-Editor-Stable",
+        ReleaseChannel::Dev => "Worms-Editor-Dev",
+        ReleaseChannel::Nightly => "Worms-Editor-Nightly",
+        ReleaseChannel::Preview => "Worms-Editor-Preview",
+        ReleaseChannel::Stable => "Worms-Editor-Stable",
     }
 }
 
@@ -199,16 +202,17 @@ impl ReleaseChannel {
 
     /// Returns whether we want to poll for updates for this [`ReleaseChannel`]
     pub fn poll_for_updates(&self) -> bool {
-        !matches!(self, ReleaseChannel::Dev)
+        // Worms has no update server, so no channel polls Zed's.
+        false
     }
 
     /// Returns the display name for this [`ReleaseChannel`].
     pub fn display_name(&self) -> &'static str {
         match self {
-            ReleaseChannel::Dev => "Zed Dev",
-            ReleaseChannel::Nightly => "Zed Nightly",
-            ReleaseChannel::Preview => "Zed Preview",
-            ReleaseChannel::Stable => "Zed",
+            ReleaseChannel::Dev => "Worms Dev",
+            ReleaseChannel::Nightly => "Worms Nightly",
+            ReleaseChannel::Preview => "Worms Preview",
+            ReleaseChannel::Stable => "Worms",
         }
     }
 
@@ -224,23 +228,13 @@ impl ReleaseChannel {
 
     /// Returns the platform-specific application ID for this release channel.
     pub fn app_id(&self) -> &'static str {
-        if cfg!(target_os = "windows") {
-            // Must match the AppUserModelID on the Windows installer's shortcuts.
-            match self {
-                ReleaseChannel::Dev => "ZedIndustries.Zed.Dev",
-                ReleaseChannel::Nightly => "ZedIndustries.Zed.Nightly",
-                ReleaseChannel::Preview => "ZedIndustries.Zed.Preview",
-                ReleaseChannel::Stable => "ZedIndustries.Zed",
-            }
-        } else {
-            // Used as the Wayland application ID and X11 WM_CLASS.
-            // Must also match the macOS bundle identifier.
-            match self {
-                ReleaseChannel::Dev => "dev.zed.Zed-Dev",
-                ReleaseChannel::Nightly => "dev.zed.Zed-Nightly",
-                ReleaseChannel::Preview => "dev.zed.Zed-Preview",
-                ReleaseChannel::Stable => "dev.zed.Zed",
-            }
+        // Used as the Windows AppUserModelID, the Wayland application ID, and X11 WM_CLASS.
+        // Must also match the macOS bundle identifier in crates/zed/Cargo.toml.
+        match self {
+            ReleaseChannel::Dev => "org.worms.editor-Dev",
+            ReleaseChannel::Nightly => "org.worms.editor-Nightly",
+            ReleaseChannel::Preview => "org.worms.editor-Preview",
+            ReleaseChannel::Stable => "org.worms.editor",
         }
     }
 
@@ -292,7 +286,35 @@ impl FromStr for ReleaseChannel {
 
 #[cfg(test)]
 mod tests {
-    use super::ReleaseChannel;
+    use super::{ReleaseChannel, ZED_COMPATIBILITY_VERSION};
+
+    #[test]
+    fn test_worms_channel_identity() {
+        assert_eq!(ReleaseChannel::Dev.display_name(), "Worms Dev");
+        assert_eq!(ReleaseChannel::Nightly.display_name(), "Worms Nightly");
+        assert_eq!(ReleaseChannel::Preview.display_name(), "Worms Preview");
+        assert_eq!(ReleaseChannel::Stable.display_name(), "Worms");
+
+        assert_eq!(ReleaseChannel::Dev.app_id(), "org.worms.editor-Dev");
+        assert_eq!(ReleaseChannel::Nightly.app_id(), "org.worms.editor-Nightly");
+        assert_eq!(ReleaseChannel::Preview.app_id(), "org.worms.editor-Preview");
+        assert_eq!(ReleaseChannel::Stable.app_id(), "org.worms.editor");
+
+        for channel in ReleaseChannel::ALL {
+            assert!(!channel.poll_for_updates(), "{channel:?} polls for updates");
+        }
+    }
+
+    #[test]
+    fn test_plugin_compatibility_stays_on_upstream_version() {
+        assert_eq!(ZED_COMPATIBILITY_VERSION, "1.35.0");
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn test_windows_app_identifier_is_separate_from_zed() {
+        assert!(super::app_identifier().starts_with("Worms-Editor-"));
+    }
 
     #[test]
     fn test_docs_url_for_release_channel() {

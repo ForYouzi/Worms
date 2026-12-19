@@ -65,6 +65,7 @@ use multi_buffer::{
 };
 
 use project::{
+    DisableAiSettings,
     debugger::breakpoint_store::{Breakpoint, BreakpointSessionState},
     project_settings::{InlineBlameLocation, ProjectSettings},
 };
@@ -391,6 +392,11 @@ impl EditorElement {
         crate::clangd_ext::apply_related_actions(editor, window, cx);
         crate::emmet_ext::apply_related_actions(editor, window, cx);
 
+        let ai_enabled = !DisableAiSettings::is_ai_disabled_for_buffer(
+            editor.read(cx).buffer().read(cx).as_singleton().as_ref(),
+            cx,
+        );
+
         if editor.read(cx).pending_inline_input().is_some() {
             register_action(editor, window, |editor, _: &menu::Confirm, window, cx| {
                 editor.confirm_inline_input(window, cx);
@@ -610,7 +616,9 @@ impl EditorElement {
         register_action(editor, window, Editor::toggle_relative_line_numbers);
         register_action(editor, window, Editor::toggle_indent_guides);
         register_action(editor, window, Editor::toggle_inline_values);
-        register_action(editor, window, Editor::toggle_edit_predictions);
+        if ai_enabled {
+            register_action(editor, window, Editor::toggle_edit_predictions);
+        }
         if editor.read(cx).lsp_data_enabled() {
             register_action(editor, window, Editor::toggle_inlay_hints);
             if editor.read(cx).can_accept_inlay_hint(cx) {
@@ -690,7 +698,9 @@ impl EditorElement {
         register_action(editor, window, Editor::show_signature_help);
         register_action(editor, window, Editor::signature_help_prev);
         register_action(editor, window, Editor::signature_help_next);
-        register_action(editor, window, Editor::show_edit_prediction);
+        if ai_enabled {
+            register_action(editor, window, Editor::show_edit_prediction);
+        }
         register_action(editor, window, Editor::context_menu_first);
         register_action(editor, window, Editor::context_menu_prev);
         register_action(editor, window, Editor::context_menu_next);
@@ -775,9 +785,11 @@ impl EditorElement {
             register_action(editor, window, Editor::toggle_block_comments);
             register_action(editor, window, Editor::toggle_markdown_block_quote);
             register_action(editor, window, Editor::unwrap_syntax_node);
-            register_action(editor, window, Editor::accept_next_word_edit_prediction);
-            register_action(editor, window, Editor::accept_next_line_edit_prediction);
-            register_action(editor, window, Editor::accept_edit_prediction);
+            if ai_enabled {
+                register_action(editor, window, Editor::accept_next_word_edit_prediction);
+                register_action(editor, window, Editor::accept_next_line_edit_prediction);
+                register_action(editor, window, Editor::accept_edit_prediction);
+            }
             register_action(editor, window, Editor::restore_file);
             register_action(editor, window, Editor::git_restore);
             register_action(editor, window, Editor::restore_and_next);
@@ -8766,8 +8778,21 @@ impl Element for EditorElement {
                         .unwrap_or(em_advance);
                     let glyph_grid_cell = size(em_advance, line_height);
 
-                    let gutter_dimensions =
+                    let mut gutter_dimensions =
                         snapshot.gutter_dimensions(font_id, font_size, style, window, cx);
+                    if snapshot.mode.is_full()
+                        && gutter_dimensions.git_blame_entries_width.is_none()
+                        && gutter_dimensions.width > bounds.size.width / 3.
+                    {
+                        // Keep the line numbers and both control lanes, but trim their spare space.
+                        let left = gutter_dimensions.left_padding.min(line_height);
+                        let right = gutter_dimensions.right_padding.min(line_height * 0.7);
+                        gutter_dimensions.width -= gutter_dimensions.left_padding - left
+                            + gutter_dimensions.right_padding
+                            - right;
+                        gutter_dimensions.left_padding = left;
+                        gutter_dimensions.right_padding = right;
+                    }
                     let text_width = bounds.size.width - gutter_dimensions.width;
 
                     let settings = EditorSettings::get_global(cx);
@@ -12824,6 +12849,41 @@ mod tests {
             });
         });
         assert_painted_point_diagnostics(window, &[], &mut cx.cx);
+    }
+
+    #[gpui::test]
+    async fn test_narrow_gutter_preserves_text_width(cx: &mut TestAppContext) {
+        init_test(cx, |_| {});
+        let window = cx.add_window(|window, cx| {
+            let buffer = MultiBuffer::build_simple(&"        .samples\n".repeat(32), cx);
+            Editor::new(EditorMode::full(), buffer, None, window, cx)
+        });
+        let cx = &mut VisualTestContext::from_window(*window, cx);
+        let editor = window.root(cx).expect("editor");
+        let style = editor.update(cx, |editor, cx| editor.style(cx).clone());
+        let gutter_at = |width, cx: &mut VisualTestContext| {
+            let (_, layout) = cx.draw(Default::default(), size(px(width), px(500.)), |_, _| {
+                EditorElement::new(&editor, style.clone())
+            });
+            layout.gutter_hitbox.size.width
+        };
+        let wide = gutter_at(900., cx);
+        let narrow = gutter_at(180., cx);
+        assert!(narrow < wide, "narrow: {narrow:?}, wide: {wide:?}");
+        assert!(narrow > px(0.));
+        assert_eq!(gutter_at(900., cx), wide);
+        editor.update(cx, |editor, cx| {
+            editor.set_visible_column_count(11.);
+            assert_eq!(
+                editor.soft_wrap_indent(cx),
+                language_settings::SoftWrapIndent::None
+            );
+            editor.set_visible_column_count(80.);
+            assert_eq!(
+                editor.soft_wrap_indent(cx),
+                language_settings::SoftWrapIndent::Same
+            );
+        });
     }
 
     #[gpui::test]

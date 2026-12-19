@@ -12,6 +12,7 @@ test-support = [
     "project/test-support",
     "dep:env_logger",
     "client/test-support",
+    "client/llm-token",
     "dep:gpui_tokio",
     "reqwest_client/test-support",
     "dep:indoc",
@@ -64,7 +65,7 @@ watch.workspace = true
 zed_credentials_provider.workspace = true
 
 [dev-dependencies]
-client = { workspace = true, features = ["test-support"] }
+client = { workspace = true, features = ["test-support", "llm-token"] }
 env_logger.workspace = true
 fs.workspace = true
 

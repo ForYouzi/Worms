@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+import argparse
+from collections import Counter
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+STARTER = '7af8d3fe9f1e1127315a2652d91a1e91e9499f40'
+
+
+def git(*arguments):
+    return subprocess.check_output(['git', *arguments], text=True).strip()
+
+
+def check():
+    pages = {}
+    for path in Path('wiki').iterdir():
+        if path.name == '.DS_Store':
+            continue
+        if (not path.is_file() or path.is_symlink() or
+                not re.fullmatch(r'(_Sidebar|[A-Z][A-Za-z0-9-]*)\.md', path.name)):
+            sys.exit(f'Unexpected wiki entry: {path}')
+        pages[path.stem] = path.read_text(encoding='utf-8')
+    if not {'Home', 'Home-zh-CN', '_Sidebar'} <= pages.keys():
+        sys.exit('Expected both Home pages and _Sidebar.md')
+    links = {}
+    for name, text in pages.items():
+        links[name] = re.findall(r'\[\[(?:[^\]|]+\|)?([^\]|#]+)(?:#[^\]]+)?\]\]', text)
+        missing = set(links[name]) - pages.keys()
+        if missing:
+            sys.exit(f'{name}: missing link targets {sorted(missing)}')
+    topics = pages.keys() - {'_Sidebar'}
+    if Counter(links['_Sidebar']) != Counter(topics):
+        sys.exit('List every page exactly once in _Sidebar.md')
+    for name in topics:
+        other = name[:-6] if name.endswith('-zh-CN') else name + '-zh-CN'
+        if other not in topics or other not in links[name]:
+            sys.exit(f'{name}: missing translation or link to {other}')
+        headings = re.findall(r'^(#+) ', pages[name], re.M)
+        if not headings or headings != re.findall(r'^(#+) ', pages[other], re.M):
+            sys.exit(f'{name}: mismatched heading levels')
+        examples = r'```[\s\S]*?```|`[^`\n]+`'
+        if Counter(re.findall(examples, pages[name])) != Counter(re.findall(examples, pages[other])):
+            sys.exit(f'{name}: mismatched code examples')
+    print(f'Checked {len(topics) // 2} bilingual topics')
+
+
+def publish(remote):
+    source = os.environ.get('GITHUB_SHA', '')
+    if os.environ.get('GITHUB_REF') != 'refs/heads/main' or source != git('rev-parse', 'HEAD'):
+        sys.exit('Publish only the checked-out main revision')
+    if git('status', '--porcelain', '--', 'wiki'):
+        sys.exit('Refusing to publish uncommitted pages')
+    tree = git('rev-parse', 'HEAD:wiki')
+    git('fetch', '--no-tags', remote, 'refs/heads/master')
+    parent = git('rev-parse', 'FETCH_HEAD')
+    previous_tree = git('rev-parse', f'{parent}^{{tree}}')
+    if parent != STARTER:
+        message = git('show', '-s', '--format=%B', parent)
+        match = re.fullmatch(r'Publish wiki from ([0-9a-f]{40})', message)
+        if not match:
+            sys.exit('Unexpected Wiki commit; reconcile changes before publishing')
+        previous = match.group(1)
+        git('merge-base', '--is-ancestor', previous, source)
+        if previous_tree != git('rev-parse', f'{previous}:wiki'):
+            sys.exit('Published Wiki content has diverged from its source')
+    if previous_tree == tree:
+        print('Wiki is up to date')
+        return
+    # Reuse the validated Git tree verbatim, without checking out or executing remote files.
+    commit = git('-c', 'user.name=github-actions[bot]', '-c',
+                 'user.email=41898282+github-actions[bot]@users.noreply.github.com',
+                 'commit-tree', tree, '-p', parent, '-m', f'Publish wiki from {source}')
+    git('push', remote, f'{commit}:refs/heads/master')
+    if git('ls-remote', remote, 'refs/heads/master').split()[0] != commit:
+        sys.exit('Wiki head did not match the published commit')
+    print(f'Published {source} as {commit}')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers(required=True)
+    commands.add_parser('check')
+    commands.add_parser('publish').add_argument('remote')
+    args = parser.parse_args()
+    check()
+    if hasattr(args, 'remote'):
+        publish(args.remote)

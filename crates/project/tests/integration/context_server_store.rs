@@ -2,17 +2,17 @@ use anyhow::Result;
 use context_server::test::create_fake_transport;
 use context_server::{ContextServer, ContextServerId};
 use gpui::{AppContext, AsyncApp, Entity, Subscription, Task, TestAppContext, UpdateGlobal as _};
+#[cfg(feature = "upstream-ai-tests")]
 use http_client::{FakeHttpClient, Response};
 use project::context_server_store::registry::ContextServerDescriptorRegistry;
 use project::context_server_store::*;
 use project::project_settings::ContextServerSettings;
 use project::worktree_store::WorktreeStore;
 use project::{
-    DisableAiSettings, FakeFs, Project, context_server_store::registry::ContextServerDescriptor,
+    FakeFs, Project, context_server_store::registry::ContextServerDescriptor,
     project_settings::ProjectSettings,
 };
 use serde_json::json;
-use settings::settings_content::SaturatingBool;
 use settings::{ContextServerCommand, Settings, SettingsStore};
 use std::sync::Arc;
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
@@ -204,6 +204,7 @@ async fn test_context_server_concurrent_starts(cx: &mut TestAppContext) {
     });
 }
 
+#[cfg(feature = "upstream-ai-tests")]
 #[gpui::test]
 async fn test_context_server_maintain_servers_loop(cx: &mut TestAppContext) {
     const SERVER_1_ID: &str = "mcp-1";
@@ -447,6 +448,7 @@ async fn test_context_server_maintain_servers_loop(cx: &mut TestAppContext) {
     }
 }
 
+#[cfg(feature = "upstream-ai-tests")]
 #[gpui::test]
 async fn test_context_server_enabled_disabled(cx: &mut TestAppContext) {
     const SERVER_1_ID: &str = "mcp-1";
@@ -554,26 +556,27 @@ async fn test_context_server_enabled_disabled(cx: &mut TestAppContext) {
     }
 }
 
+#[cfg(not(feature = "upstream-ai-tests"))]
 #[gpui::test]
 async fn test_context_server_respects_disable_ai(cx: &mut TestAppContext) {
     const SERVER_1_ID: &str = "mcp-1";
 
     let server_1_id = ContextServerId(SERVER_1_ID.into());
 
-    // Set up SettingsStore with disable_ai: true in user settings BEFORE creating project
     cx.update(|cx| {
         let settings_store = SettingsStore::test(cx);
         cx.set_global(settings_store);
-        DisableAiSettings::register(cx);
-        // Set disable_ai via user settings (not override_global) so it persists through recompute_values
         SettingsStore::update_global(cx, |store, cx| {
             store.update_user_settings(cx, |content| {
-                content.project.disable_ai = Some(SaturatingBool(true));
+                content.project.disable_ai = Some(settings::SaturatingBool(false));
             });
         });
+        assert!(
+            project::DisableAiSettings::get_global(cx).disable_ai,
+            "legacy disable_ai = false must not enable AI"
+        );
     });
 
-    // Now create the project (ContextServerStore will see disable_ai = true)
     let fs = FakeFs::new(cx.executor());
     fs.insert_tree(path!("/test"), json!({"code.rs": ""})).await;
     let project = Project::test(fs.clone(), [path!("/test").as_ref()], cx).await;
@@ -581,11 +584,14 @@ async fn test_context_server_respects_disable_ai(cx: &mut TestAppContext) {
     let executor = cx.executor();
     let store = project.read_with(cx, |project, _| project.context_server_store());
     store.update(cx, |store, _| {
-        store.set_context_server_factory(Box::new(move |id, _| {
-            Arc::new(ContextServer::new(
-                id.clone(),
-                Arc::new(create_fake_transport(id.0.to_string(), executor.clone())),
-            ))
+        store.set_context_server_factory(Box::new({
+            let executor = executor.clone();
+            move |id, _| {
+                Arc::new(ContextServer::new(
+                    id.clone(),
+                    Arc::new(create_fake_transport(id.0.to_string(), executor.clone())),
+                ))
+            }
         }));
     });
 
@@ -605,65 +611,33 @@ async fn test_context_server_respects_disable_ai(cx: &mut TestAppContext) {
         )],
         cx,
     );
-
     cx.run_until_parked();
 
-    // Verify that no server started because AI is disabled
     cx.update(|cx| {
         assert_eq!(
             store.read(cx).status_for_server(&server_1_id),
             None,
-            "Server should not start when disable_ai is true"
+            "configured servers must not start"
         );
     });
 
-    // Enable AI and verify server starts
-    {
-        let _server_events = assert_server_events(
-            &store,
-            vec![
-                (server_1_id.clone(), ContextServerStatus::Starting),
-                (server_1_id.clone(), ContextServerStatus::Running),
-            ],
-            cx,
-        );
-        cx.update(|cx| {
-            SettingsStore::update_global(cx, |store, cx| {
-                store.update_user_settings(cx, |content| {
-                    content.project.disable_ai = Some(SaturatingBool(false));
-                });
-            });
-        });
-        cx.run_until_parked();
-    }
+    let server = Arc::new(ContextServer::new(
+        server_1_id.clone(),
+        Arc::new(create_fake_transport(SERVER_1_ID, executor)),
+    ));
+    store.update(cx, |store, cx| store.start_server(server, cx));
+    cx.run_until_parked();
 
-    // Disable AI again and verify server stops
-    {
-        let _server_events = assert_server_events(
-            &store,
-            vec![(server_1_id.clone(), ContextServerStatus::Stopped)],
-            cx,
-        );
-        cx.update(|cx| {
-            SettingsStore::update_global(cx, |store, cx| {
-                store.update_user_settings(cx, |content| {
-                    content.project.disable_ai = Some(SaturatingBool(true));
-                });
-            });
-        });
-        cx.run_until_parked();
-    }
-
-    // Verify server is stopped
     cx.update(|cx| {
         assert_eq!(
             store.read(cx).status_for_server(&server_1_id),
-            Some(ContextServerStatus::Stopped),
-            "Server should be stopped when disable_ai is true"
+            None,
+            "explicit starts must not launch servers"
         );
     });
 }
 
+#[cfg(feature = "upstream-ai-tests")]
 #[gpui::test]
 async fn test_context_server_loaded_when_first_worktree_added(cx: &mut TestAppContext) {
     const SERVER_ID: &str = "mcp-1";
@@ -724,6 +698,7 @@ async fn test_context_server_loaded_when_first_worktree_added(cx: &mut TestAppCo
     });
 }
 
+#[cfg(feature = "upstream-ai-tests")]
 #[gpui::test]
 async fn test_stdio_server_restarts_when_project_root_becomes_available(cx: &mut TestAppContext) {
     const SERVER_ID: &str = "mcp-1";
@@ -816,6 +791,7 @@ async fn test_stdio_server_restarts_when_project_root_becomes_available(cx: &mut
     });
 }
 
+#[cfg(feature = "upstream-ai-tests")]
 #[gpui::test]
 async fn test_global_context_servers_start_without_worktrees(cx: &mut TestAppContext) {
     let server_id = ContextServerId("my-server".into());
@@ -864,6 +840,7 @@ async fn test_global_context_servers_start_without_worktrees(cx: &mut TestAppCon
     });
 }
 
+#[cfg(feature = "upstream-ai-tests")]
 #[gpui::test]
 async fn test_server_ids_includes_disabled_servers(cx: &mut TestAppContext) {
     const ENABLED_SERVER_ID: &str = "enabled-server";
@@ -966,6 +943,7 @@ fn set_context_server_configuration(
     });
 }
 
+#[cfg(feature = "upstream-ai-tests")]
 #[gpui::test]
 async fn test_remote_context_server(cx: &mut TestAppContext) {
     const SERVER_ID: &str = "remote-server";
@@ -1027,6 +1005,7 @@ async fn test_remote_context_server(cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
+#[cfg(feature = "upstream-ai-tests")]
 // A server may accept `initialize` unauthenticated (returns 200) yet only send
 // `WWW-Authenticate` on a later request such as `tools/list` / `tools/call`.
 // That post-initialize 401 must initiate the OAuth flow instead of surfacing as
@@ -1109,6 +1088,7 @@ async fn test_http_server_authenticates_on_post_init_401(cx: &mut TestAppContext
     });
 }
 
+#[cfg(feature = "upstream-ai-tests")]
 // The first 401 may even arrive on a notification (`notifications/initialized`
 // here): the send fails with no request in flight to carry a typed error back,
 // and the client is dead by the time anything notices. Watching the transport
@@ -1154,6 +1134,7 @@ async fn test_http_server_authenticates_on_notification_401(cx: &mut TestAppCont
     });
 }
 
+#[cfg(feature = "upstream-ai-tests")]
 // A transport failure that is not an authentication challenge must not touch
 // the server's state: no spurious auth flow, and (as before the transport
 // watch existed) the server stays `Running`.
@@ -1214,6 +1195,7 @@ async fn test_http_server_ignores_non_auth_transport_failure(cx: &mut TestAppCon
     });
 }
 
+#[cfg(feature = "upstream-ai-tests")]
 // A server may also require authentication on `initialize` itself. The
 // challenge is read from the transport slot rather than the returned error, so
 // the 401 is recognized even if another error (e.g. the request timeout) wins
@@ -1251,6 +1233,7 @@ async fn test_http_server_authenticates_on_initialize_401(cx: &mut TestAppContex
     });
 }
 
+#[cfg(feature = "upstream-ai-tests")]
 // Restarting a server reuses its transport (e.g. via the MCP settings page),
 // so a challenge recorded by a previous client generation must not leak into
 // the next one: after a successful restart, a non-auth transport failure must
@@ -1346,6 +1329,7 @@ async fn test_http_server_restart_clears_stale_auth_challenge(cx: &mut TestAppCo
     });
 }
 
+#[cfg(feature = "upstream-ai-tests")]
 fn set_http_context_server_configuration(server_id: &ContextServerId, cx: &mut TestAppContext) {
     set_context_server_configuration(
         vec![(
@@ -1362,6 +1346,7 @@ fn set_http_context_server_configuration(server_id: &ContextServerId, cx: &mut T
     );
 }
 
+#[cfg(feature = "upstream-ai-tests")]
 /// A fake HTTP client that serves the OAuth discovery documents (CIMD-capable,
 /// so no dynamic client registration is needed) and routes MCP endpoint POSTs
 /// to `respond_to_mcp_message` by the JSON-RPC message in the request body.
@@ -1407,6 +1392,7 @@ fn set_fake_mcp_http_client(
     cx.update(|cx| cx.set_http_client(client));
 }
 
+#[cfg(feature = "upstream-ai-tests")]
 fn json_response(body: serde_json::Value) -> Response<http_client::AsyncBody> {
     Response::builder()
         .status(200)
@@ -1415,6 +1401,7 @@ fn json_response(body: serde_json::Value) -> Response<http_client::AsyncBody> {
         .unwrap()
 }
 
+#[cfg(feature = "upstream-ai-tests")]
 fn initialize_response() -> Response<http_client::AsyncBody> {
     json_response(json!({
         "jsonrpc": "2.0",
@@ -1427,6 +1414,7 @@ fn initialize_response() -> Response<http_client::AsyncBody> {
     }))
 }
 
+#[cfg(feature = "upstream-ai-tests")]
 fn notification_accepted_response() -> Response<http_client::AsyncBody> {
     Response::builder()
         .status(202)
@@ -1434,6 +1422,7 @@ fn notification_accepted_response() -> Response<http_client::AsyncBody> {
         .unwrap()
 }
 
+#[cfg(feature = "upstream-ai-tests")]
 fn unauthorized_response() -> Response<http_client::AsyncBody> {
     Response::builder()
         .status(401)

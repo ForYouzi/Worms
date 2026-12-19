@@ -3,39 +3,21 @@ pub mod predict_edits_v3;
 #[cfg(feature = "predict-edits")]
 pub mod predict_edits_v4;
 
-use std::str::FromStr;
 use std::sync::Arc;
 
-use anyhow::Context as _;
+pub use cloud_api_types::{
+    CompletionRequestStatus, CurrentUsage, EDIT_PREDICTIONS_USAGE_AMOUNT_HEADER_NAME,
+    EDIT_PREDICTIONS_USAGE_LIMIT_HEADER_NAME, EXPIRED_LLM_TOKEN_HEADER_NAME,
+    OUTDATED_LLM_TOKEN_HEADER_NAME, UsageData, UsageLimit,
+};
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumIter, EnumString};
-use uuid::Uuid;
 
 /// The name of the header used to indicate which version of Zed the client is running.
 pub const ZED_VERSION_HEADER_NAME: &str = "x-zed-version";
 
 /// The name of the header used to indicate which edit prediction experiment should be used.
 pub const PREFERRED_EXPERIMENT_HEADER_NAME: &str = "x-zed-preferred-experiment";
-
-/// The name of the header used to indicate when a request failed due to an
-/// expired LLM token.
-///
-/// The client may use this as a signal to refresh the token.
-pub const EXPIRED_LLM_TOKEN_HEADER_NAME: &str = "x-zed-expired-token";
-
-/// The name of the header used to indicate when a request failed due to an outdated LLM token.
-///
-/// A token is considered "outdated" when we can't parse the claims (e.g., after adding a new required claim).
-///
-/// This is distinct from [`EXPIRED_LLM_TOKEN_HEADER_NAME`] which indicates the token's time-based validity has passed.
-/// An outdated token means the token's structure is incompatible with the current server expectations.
-pub const OUTDATED_LLM_TOKEN_HEADER_NAME: &str = "x-zed-outdated-token";
-
-/// The name of the header used to indicate the usage limit for edit predictions.
-pub const EDIT_PREDICTIONS_USAGE_LIMIT_HEADER_NAME: &str = "x-zed-edit-predictions-usage-limit";
-
-/// The name of the header used to indicate the usage amount for edit predictions.
-pub const EDIT_PREDICTIONS_USAGE_AMOUNT_HEADER_NAME: &str = "x-zed-edit-predictions-usage-amount";
 
 pub const EDIT_PREDICTIONS_RESOURCE_HEADER_VALUE: &str = "edit_predictions";
 
@@ -62,27 +44,6 @@ pub const CLIENT_SUPPORTS_X_AI_HEADER_NAME: &str = "x-zed-client-supports-x-ai";
 
 /// The maximum number of edit predictions that can be rejected per request.
 pub const MAX_EDIT_PREDICTION_REJECTIONS_PER_REQUEST: usize = 100;
-
-#[derive(Debug, PartialEq, Clone, Copy, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UsageLimit {
-    Limited(i32),
-    Unlimited,
-}
-
-impl FromStr for UsageLimit {
-    type Err = anyhow::Error;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "unlimited" => Ok(Self::Unlimited),
-            limit => limit
-                .parse::<i32>()
-                .map(Self::Limited)
-                .context("failed to parse limit"),
-        }
-    }
-}
 
 #[derive(
     Debug, PartialEq, Eq, Hash, Clone, Copy, Serialize, Deserialize, EnumString, EnumIter, Display,
@@ -227,27 +188,6 @@ pub struct CompletionBody {
     pub provider_request: serde_json::Value,
 }
 
-#[derive(Debug, PartialEq, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CompletionRequestStatus {
-    Queued {
-        position: usize,
-    },
-    Started,
-    KeepAlive,
-    Failed {
-        code: String,
-        message: String,
-        request_id: Uuid,
-        /// Retry duration in seconds.
-        retry_after: Option<f64>,
-    },
-    /// The cloud sends a StreamEnded message when the stream from the LLM provider finishes.
-    StreamEnded,
-    #[serde(other)]
-    Unknown,
-}
-
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CompletionEvent<T> {
@@ -352,37 +292,9 @@ pub struct ListModelsResponse {
     pub recommended_models: Vec<LanguageModelId>,
 }
 
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
-pub struct CurrentUsage {
-    pub edit_predictions: UsageData,
-}
-
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
-pub struct UsageData {
-    pub used: u32,
-    pub limit: UsageLimit,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_usage_limit_from_str() {
-        let limit = UsageLimit::from_str("unlimited").unwrap();
-        assert!(matches!(limit, UsageLimit::Unlimited));
-
-        let limit = UsageLimit::from_str(&0.to_string()).unwrap();
-        assert!(matches!(limit, UsageLimit::Limited(0)));
-
-        let limit = UsageLimit::from_str(&50.to_string()).unwrap();
-        assert!(matches!(limit, UsageLimit::Limited(50)));
-
-        for value in ["not_a_number", "50xyz"] {
-            let limit = UsageLimit::from_str(value);
-            assert!(limit.is_err());
-        }
-    }
 
     #[test]
     fn test_supported_effort_level_deserializes_disabling_thinking_support() {

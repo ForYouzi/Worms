@@ -1,22 +1,19 @@
 use crate::multibuffer_hint::MultibufferHint;
-use client::{Client, UserStore, zed_urls};
-use cloud_api_types::Plan;
 use db::kvp::KeyValueStore;
 use fs::Fs;
 use gpui::{
     Action, AnyElement, App, AppContext, AsyncWindowContext, Context, Entity, EventEmitter,
     FocusHandle, Focusable, Global, IntoElement, KeyContext, Render, ScrollHandle, SharedString,
-    Subscription, Task, WeakEntity, Window, actions,
+    Subscription, Task, WeakEntity, Window, actions, img,
 };
 use notifications::status_toast::StatusToast;
-use project::agent_server_store::AllAgentServersSettings;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use settings::{SettingsStore, VsCodeSettingsSource};
 use std::sync::Arc;
 use ui::{
-    Divider, KeyBinding, ParentElement as _, StatefulInteractiveElement, Vector, VectorName,
-    WithScrollbar as _, prelude::*, rems_from_px,
+    Divider, KeyBinding, ParentElement as _, StatefulInteractiveElement, WithScrollbar as _,
+    prelude::*, rems_from_px,
 };
 
 pub use workspace::welcome::ShowWelcome;
@@ -25,7 +22,6 @@ use workspace::{
     AppState, Workspace, WorkspaceId,
     dock::DockPosition,
     item::{Item, ItemEvent},
-    notifications::NotifyResultExt as _,
     open_new, register_serializable_item, with_active_or_new_workspace,
 };
 use zed_actions::OpenOnboarding;
@@ -60,10 +56,6 @@ actions!(
     [
         /// Finish the onboarding process.
         Finish,
-        /// Sign in while in the onboarding flow.
-        SignIn,
-        /// Open the user account in zed.dev while in the onboarding flow.
-        OpenAccount,
         /// Resets the welcome screen hints to their initial state.
         ResetHints
     ]
@@ -89,7 +81,7 @@ pub fn init(cx: &mut App) {
                     if let Some(existing) = existing {
                         workspace.activate_item(&existing, true, true, window, cx);
                     } else {
-                        let settings_page = Onboarding::new(workspace, cx);
+                        let settings_page = Onboarding::new(cx);
                         workspace.add_item_to_active_pane(
                             Box::new(settings_page),
                             None,
@@ -181,7 +173,6 @@ pub fn init(cx: &mut App) {
 }
 
 pub fn show_onboarding_view(app_state: Arc<AppState>, cx: &mut App) -> Task<anyhow::Result<()>> {
-    telemetry::event!("Onboarding Page Opened");
     open_new(
         Default::default(),
         app_state,
@@ -189,7 +180,7 @@ pub fn show_onboarding_view(app_state: Arc<AppState>, cx: &mut App) -> Task<anyh
         |workspace, window, cx| {
             {
                 workspace.toggle_dock(DockPosition::Left, window, cx);
-                let onboarding_page = Onboarding::new(workspace, cx);
+                let onboarding_page = Onboarding::new(cx);
                 workspace.add_item_to_center(Box::new(onboarding_page.clone()), window, cx);
 
                 window.focus(&onboarding_page.focus_handle(cx), cx);
@@ -206,52 +197,14 @@ pub fn show_onboarding_view(app_state: Arc<AppState>, cx: &mut App) -> Task<anyh
 }
 
 struct Onboarding {
-    workspace: WeakEntity<Workspace>,
     focus_handle: FocusHandle,
-    user_store: Entity<UserStore>,
     scroll_handle: ScrollHandle,
     _settings_subscription: Subscription,
 }
 
 impl Onboarding {
-    fn new(workspace: &Workspace, cx: &mut App) -> Entity<Self> {
+    fn new(cx: &mut App) -> Entity<Self> {
         let font_family_cache = theme::FontFamilyCache::global(cx);
-
-        let installed_agents = cx
-            .global::<SettingsStore>()
-            .get::<AllAgentServersSettings>(None)
-            .clone();
-        let client = Client::global(cx);
-        let status = *client.status().borrow();
-        let plan = workspace.user_store().read(cx).plan();
-        let zed_agent_state = if status.is_signed_out()
-            || matches!(
-                status,
-                client::Status::AuthenticationError | client::Status::ConnectionError
-            ) {
-            "signed_out"
-        } else if status.is_signing_in() {
-            "signing_in"
-        } else {
-            match plan {
-                Some(Plan::ZedPro) => "pro",
-                Some(Plan::ZedProTrial) => "trial",
-                Some(Plan::ZedBusiness) => "business",
-                Some(Plan::ZedVip) => "vip",
-                Some(Plan::ZedStudent) => "student",
-                Some(Plan::ZedFree | Plan::ZedTrial | Plan::ZedPayAsYouGo) | None => "free",
-            }
-        };
-        let agents_installed = basics_page::FEATURED_AGENT_IDS
-            .iter()
-            .filter(|id| installed_agents.contains_key(**id))
-            .copied()
-            .collect::<Vec<_>>();
-        telemetry::event!(
-            "Welcome Agent Setup Viewed",
-            zed_agent = zed_agent_state,
-            agents_installed = agents_installed,
-        );
 
         cx.new(|cx| {
             cx.spawn(async move |this, cx| {
@@ -263,10 +216,8 @@ impl Onboarding {
             .detach();
 
             Self {
-                workspace: workspace.weak_handle(),
                 focus_handle: cx.focus_handle(),
                 scroll_handle: ScrollHandle::new(),
-                user_store: workspace.user_store().clone(),
                 _settings_subscription: cx
                     .observe_global::<SettingsStore>(move |_, cx| cx.notify()),
             }
@@ -274,30 +225,11 @@ impl Onboarding {
     }
 
     fn on_finish(_: &Finish, _: &mut Window, cx: &mut App) {
-        telemetry::event!("Finish Setup");
         go_to_welcome_page(cx);
     }
 
-    fn handle_sign_in(&mut self, _: &SignIn, window: &mut Window, cx: &mut Context<Self>) {
-        let client = Client::global(cx);
-        let workspace = self.workspace.clone();
-
-        window
-            .spawn(cx, async move |mut cx| {
-                client
-                    .sign_in_with_optional_connect(true, &cx)
-                    .await
-                    .notify_workspace_async_err(workspace, &mut cx);
-            })
-            .detach();
-    }
-
-    fn handle_open_account(_: &OpenAccount, _: &mut Window, cx: &mut App) {
-        cx.open_url(&zed_urls::account_url(cx))
-    }
-
     fn render_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        crate::basics_page::render_basics_page(&self.user_store, cx).into_any_element()
+        crate::basics_page::render_basics_page(cx).into_any_element()
     }
 }
 
@@ -325,8 +257,6 @@ impl Render for Onboarding {
             .size_full()
             .bg(cx.theme().colors().editor_background)
             .on_action(Self::on_finish)
-            .on_action(cx.listener(Self::handle_sign_in))
-            .on_action(Self::handle_open_account)
             .on_action(cx.listener(|_, _: &menu::SelectNext, window, cx| {
                 window.focus_next(cx);
                 cx.notify();
@@ -348,19 +278,9 @@ impl Render for Onboarding {
                             .child(
                                 h_flex()
                                     .gap_4()
-                                    .child(Vector::square(VectorName::ZedLogo, rems(2.5)))
+                                    .child(img("images/worms.svg").size(rems(2.5)))
                                     .child(
-                                        v_flex()
-                                            .child(
-                                                Headline::new("Welcome to Zed")
-                                                    .size(HeadlineSize::Small),
-                                            )
-                                            .child(
-                                                Label::new("The editor for what's next")
-                                                    .color(Color::Muted)
-                                                    .size(LabelSize::Small)
-                                                    .italic(),
-                                            ),
+                                        Headline::new("Welcome to Worms").size(HeadlineSize::Small),
                                     ),
                             )
                             .child({
@@ -414,10 +334,6 @@ impl Item for Onboarding {
         "Onboarding".into()
     }
 
-    fn telemetry_event_text(&self) -> Option<&'static str> {
-        Some("Onboarding Page Opened")
-    }
-
     fn show_toolbar(&self) -> bool {
         false
     }
@@ -433,8 +349,6 @@ impl Item for Onboarding {
         cx: &mut Context<Self>,
     ) -> Task<Option<Entity<Self>>> {
         Task::ready(Some(cx.new(|cx| Onboarding {
-            workspace: self.workspace.clone(),
-            user_store: self.user_store.clone(),
             scroll_handle: ScrollHandle::new(),
             focus_handle: cx.focus_handle(),
             _settings_subscription: cx.observe_global::<SettingsStore>(move |_, cx| cx.notify()),
@@ -632,7 +546,7 @@ impl workspace::SerializableItem for Onboarding {
         let db = persistence::OnboardingPagesDb::global(cx);
         window.spawn(cx, async move |cx| {
             if let Some(_) = db.get_onboarding_page(item_id, workspace_id)? {
-                workspace.update(cx, |workspace, cx| Onboarding::new(workspace, cx))
+                workspace.update(cx, |_, cx| Onboarding::new(cx))
             } else {
                 Err(anyhow::anyhow!("No onboarding page to deserialize"))
             }
@@ -723,6 +637,106 @@ mod persistence {
                 SELECT item_id
                 FROM onboarding_pages
                 WHERE item_id = ? AND workspace_id = ?
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use settings::Settings as _;
+    use std::path::PathBuf;
+    use vim_mode_setting::VimModeSetting;
+
+    fn init_test(cx: &mut gpui::TestAppContext) -> Arc<AppState> {
+        cx.update(|cx| {
+            let app_state = AppState::test(cx);
+            AppState::set_global(app_state.clone(), cx);
+            cx.set_global(db::AppDatabase::test_new());
+            theme_settings::init(theme::LoadThemes::All(Box::new(assets::Assets)), cx);
+            workspace::init(app_state.clone(), cx);
+            init(cx);
+            app_state
+        })
+    }
+
+    #[gpui::test]
+    async fn test_first_open_keeps_explicit_vim_false_and_writes_nothing(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let app_state = init_test(cx);
+        cx.update(|cx| {
+            cx.update_global::<SettingsStore, _>(|store, cx| {
+                store
+                    .set_user_settings(r#"{ "vim_mode": false }"#, cx)
+                    .expect("user settings should parse");
+            });
+        });
+
+        cx.update(|cx| show_onboarding_view(app_state.clone(), cx))
+            .await
+            .expect("onboarding should open");
+        cx.run_until_parked();
+
+        let written_settings = app_state
+            .fs
+            .as_fake()
+            .files()
+            .into_iter()
+            .filter(|path| path.ends_with("settings.json") || path.ends_with("keymap.json"))
+            .collect::<Vec<_>>();
+        assert_eq!(written_settings, Vec::<PathBuf>::new());
+
+        cx.update(|cx| {
+            assert!(
+                !VimModeSetting::get_global(cx).0,
+                "opening onboarding must keep an explicit `vim_mode: false`"
+            );
+            let import_state = SettingsImportState::global(cx);
+            assert!(
+                !import_state.vscode && !import_state.cursor,
+                "opening onboarding must not import editor settings"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn test_account_free_onboarding_actions(cx: &mut App) {
+        assert!(cx.build_action("onboarding::Finish", None).is_ok());
+        assert!(cx.build_action("onboarding::SignIn", None).is_err());
+        assert!(cx.build_action("onboarding::OpenAccount", None).is_err());
+    }
+
+    #[test]
+    fn test_onboarding_has_no_agent_setup_or_telemetry_prompts() {
+        let sources = [
+            ("basics_page.rs", include_str!("basics_page.rs")),
+            (
+                "base_keymap_picker.rs",
+                include_str!("base_keymap_picker.rs"),
+            ),
+            (
+                "onboarding.rs",
+                include_str!("onboarding.rs")
+                    .split("#[cfg(test)]")
+                    .next()
+                    .unwrap_or_default(),
+            ),
+        ];
+        for (file_name, source) in sources {
+            for removed in [
+                "Agent Setup",
+                "AgentSetupButton",
+                "AllAgentServersSettings",
+                "agent_servers",
+                "TelemetrySettings",
+                "telemetry::",
+            ] {
+                assert!(
+                    !source.contains(removed),
+                    "{file_name} still contains {removed:?}"
+                );
             }
         }
     }

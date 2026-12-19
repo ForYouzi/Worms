@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+import runpy
+import contextlib
+import io
+import json
+import os
+import sys
+import time
+from unittest.mock import patch
+import tempfile
+import unittest
+from pathlib import Path
+
+benchmark = runpy.run_path(str(Path(__file__).with_name('desktop-benchmark')))
+
+
+class BenchmarkTests(unittest.TestCase):
+    def test_budget(self):
+        before = dict(samples=[(5, 4), (3, 4), (4, 4), (1, 4), (9, 4)], editor=100, pair=80)
+        after = dict(samples=[(4, 3)] * 5, editor=99, pair=75)
+        self.assertEqual(benchmark['medians'](before), (4, 4))
+        self.assertTrue(benchmark['within_budget'](before, after))
+        for change in [dict(editor=100), dict(pair=82), dict(samples=[(5, 3)] * 5), dict(samples=[(3, 5)] * 5)]:
+            self.assertFalse(benchmark['within_budget'](before, {**after, **change}))
+        with self.assertRaises(ValueError):
+            benchmark['medians'](dict(samples=[(4, 3)]))
+
+    def test_normalized_archive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ('editor', 'cli'):
+                (root / name).write_bytes(Path('/usr/bin/true').read_bytes())
+            first = benchmark['sizes'](root)
+            os.utime(root / 'editor', (1, 1))
+            self.assertEqual(first, benchmark['sizes'](root))
+            self.assertGreater(first['pair'], 0)
+            self.assertGreater(first['editor'], 0)
+
+    def test_workload(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base, candidate = [Path(directory, name).resolve() for name in ('base', 'candidate')]
+            base.mkdir()
+            candidate.mkdir()
+            order = []
+
+            def capture(binary, files):
+                self.assertEqual(len(files), 12)
+                self.assertTrue(all(len(path.read_text().splitlines()) == 1000 for path in files))
+                order.append(binary.parent.name)
+                return len(order), 10
+
+            def sizes(build):
+                return dict(editor=20 if build == base else 10, pair=8 if build == base else 4, samples=[])
+
+            output = io.StringIO()
+            with patch.object(sys, 'argv', ['benchmark', '--base', str(base), '--candidate', str(candidate)]), \
+                    patch.dict(benchmark['main'].__globals__, sizes=sizes, sample=capture), \
+                    contextlib.redirect_stdout(output):
+                benchmark['main']()
+            self.assertEqual(order, ['base', 'candidate', 'candidate', 'base'] * 3)
+            results = json.loads(output.getvalue())
+            self.assertEqual(results['base']['samples'], [[n, 10] for n in (4, 5, 8, 9, 12)])
+            self.assertEqual(results['candidate']['samples'], [[n, 10] for n in (3, 6, 7, 10, 11)])
+
+    def test_process_lifecycle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            binary = root / 'editor'
+            for body, message in [('exit 1', 'exited'), ('exec sleep 5', 'timeout')]:
+                binary.write_text('#!/bin/sh\n' +
+                                  'test "$1" = --user-data-dir && test "$2" = "$HOME" || exit 2\n' +
+                                  'printf "%s\\n" "$HOME" >> "$(dirname "$0")/profiles"\n' + body + '\n')
+                binary.chmod(0o755)
+                with self.assertRaisesRegex(RuntimeError, message):
+                    benchmark['sample'](binary, [], timeout=0.5)
+            profiles = (root / 'profiles').read_text().splitlines()
+            self.assertEqual(len(set(profiles)), 2)
+            self.assertTrue(all(not Path(profile).exists() for profile in profiles))
+            binary.write_text('#!/bin/sh\nprintf "Rendered first frame\\n"\nexec sleep 8\n')
+            start = time.monotonic()
+            elapsed, memory = benchmark['sample'](binary, [], timeout=2)
+            self.assertGreaterEqual(time.monotonic() - start - elapsed / 1000, 2.999)
+            self.assertGreaterEqual(elapsed, 0)
+            self.assertGreater(memory, 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

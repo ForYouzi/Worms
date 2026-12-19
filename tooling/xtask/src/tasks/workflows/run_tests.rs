@@ -15,14 +15,13 @@ use crate::tasks::workflows::{
 };
 
 use super::{
-    deploy_docs,
     runners::{self, Arch, Platform},
     steps::{self, FluentBuilder, NamedJob, named, release_job},
 };
 
 pub(crate) fn run_tests() -> Workflow {
     // Specify anything which should potentially skip full test suite in this regex:
-    // - docs/
+    // - wiki/
     // - script/update_top_ranking_issues/
     // - .github/ISSUE_TEMPLATE/
     // - .github/workflows/  (except .github/workflows/ci.yml)
@@ -30,9 +29,8 @@ pub(crate) fn run_tests() -> Workflow {
     // - extensions/  (these have their own test workflow)
     let should_run_tests = PathCondition::inverted(
         "run_tests",
-        r"^(docs/|script/update_top_ranking_issues/|\.github/(ISSUE_TEMPLATE|workflows/(?!run_tests))|[.]wezel/|extensions/)",
+        r"^(wiki/|script/update_top_ranking_issues/|\.github/(ISSUE_TEMPLATE|workflows/(?!run_tests))|[.]wezel/|extensions/)",
     );
-    let should_check_docs = PathCondition::new("run_docs", r"^(docs/|crates/.*\.rs)");
     let should_check_scripts = PathCondition::new(
         "run_action_checks",
         r"^\.github/(workflows/|actions/|actionlint.yml)|tooling/xtask|script/",
@@ -44,7 +42,6 @@ pub(crate) fn run_tests() -> Workflow {
 
     let orchestrate = orchestrate(&[
         &should_check_scripts,
-        &should_check_docs,
         &should_check_licences,
         &should_run_tests,
     ]);
@@ -84,9 +81,6 @@ pub(crate) fn run_tests() -> Workflow {
             .then(check_workspace_binaries()),
         should_run_tests.and_not_in_merge_queue().then(check_wasm()),
         should_run_tests.and_always().then(check_dependencies()), // could be more specific here?
-        should_check_docs
-            .and_not_in_merge_queue()
-            .then(deploy_docs::check_docs()),
         should_check_licences
             .and_not_in_merge_queue()
             .then(check_licenses()),
@@ -218,7 +212,7 @@ fn orchestrate_impl(rules: &[&PathCondition], target: OrchestrateTarget) -> Name
         if [ -z "$GITHUB_BASE_REF" ]; then
           echo "Not a PR, running full test suite"
           echo "changed_packages=" >> "$GITHUB_OUTPUT"
-        elif echo "$CHANGED_FILES" | grep -qP '^(rust-toolchain\.toml|\.cargo/|\.github/|Cargo\.(toml|lock)$)'; then
+        elif grep -qP '^(rust-toolchain\.toml|\.cargo/|\.github/|Cargo\.(toml|lock)$)' <<< "$CHANGED_FILES"; then
           echo "Toolchain, cargo config, or root Cargo files changed, will run all tests"
           echo "changed_packages=" >> "$GITHUB_OUTPUT"
         else
@@ -250,7 +244,7 @@ fn orchestrate_impl(rules: &[&PathCondition], target: OrchestrateTarget) -> Name
           FILE_CHANGED_PKGS=$(echo "$FILE_CHANGED_PKGS" | grep -v '^$' | sort -u || true)
 
           # If assets/ changed, add crates that depend on those assets
-          if echo "$CHANGED_FILES" | grep -qP '^assets/'; then
+          if grep -qP '^assets/' <<< "$CHANGED_FILES"; then
             FILE_CHANGED_PKGS=$(printf '%s\n%s\n%s' "$FILE_CHANGED_PKGS" "settings" "assets" | sort -u)
           fi
 

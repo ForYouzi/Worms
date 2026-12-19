@@ -321,6 +321,8 @@ actions!(
 );
 
 const MAX_NAVIGATION_HISTORY_LEN: usize = 1024;
+const MAX_WRAPPED_TAB_ROWS: f32 = 3.;
+const MAX_WRAPPED_TAB_CONTENT_WIDTH_REMS: f32 = 16.;
 
 pub enum Event {
     AddItem {
@@ -430,6 +432,7 @@ pub struct Pane {
     >,
     render_tab_bar: Rc<dyn Fn(&mut Pane, &mut Window, &mut Context<Pane>) -> AnyElement>,
     show_tab_bar_buttons: bool,
+    wrap_tabs: bool,
     max_tabs: Option<NonZeroUsize>,
     use_max_tabs: bool,
     _subscriptions: Vec<Subscription>,
@@ -606,6 +609,7 @@ impl Pane {
             render_tab_bar_buttons: Rc::new(default_render_tab_bar_buttons),
             render_tab_bar: Rc::new(Self::render_tab_bar),
             show_tab_bar_buttons: TabBarSettings::get_global(cx).show_tab_bar_buttons,
+            wrap_tabs: TabBarSettings::get_global(cx).wrap,
             display_nav_history_buttons: Some(
                 TabBarSettings::get_global(cx).show_nav_history_buttons,
             ),
@@ -790,6 +794,14 @@ impl Pane {
         }
 
         self.show_tab_bar_buttons = tab_bar_settings.show_tab_bar_buttons;
+
+        if self.wrap_tabs != tab_bar_settings.wrap {
+            self.wrap_tabs = tab_bar_settings.wrap;
+            // Wrapped tabs scroll vertically and a single row scrolls horizontally,
+            // so an offset left over from the other layout would hide tabs.
+            self.tab_bar_scroll_handle.set_offset(Point::default());
+            self.update_active_tab(self.active_item_index);
+        }
 
         if !PreviewTabsSettings::get_global(cx).enabled {
             self.preview_item_id = None;
@@ -1503,7 +1515,11 @@ impl Pane {
     }
 
     fn update_active_tab(&mut self, index: usize) {
-        if !self.is_tab_pinned(index) {
+        if self.wrap_tabs {
+            // Wrapped tabs reveal the active tab while rendering, where it is known
+            // whether pinned tabs share the scrolled container with unpinned ones.
+            self.suppress_scroll = false;
+        } else if !self.is_tab_pinned(index) {
             self.suppress_scroll = false;
             self.tab_bar_scroll_handle
                 .scroll_to_item(index - self.pinned_tab_count);
@@ -2870,7 +2886,7 @@ impl Pane {
                 preview: is_preview,
                 deemphasized: !self.has_focus(window, cx),
                 max_title_len: None,
-                truncate_title_middle: false,
+                truncate_title_middle: self.wrap_tabs,
             },
             window,
             cx,
@@ -2932,6 +2948,7 @@ impl Pane {
                 ClosePosition::Right => ui::TabCloseSide::End,
             })
             .toggle_state(is_active)
+            .wrapped(self.wrap_tabs)
             .on_click(cx.listener({
                 let item_handle = item.boxed_clone();
                 move |pane: &mut Self, event: &ClickEvent, window, cx| {
@@ -3068,6 +3085,11 @@ impl Pane {
                 h_flex()
                     .id(("pane-tab-content", ix))
                     .gap_1()
+                    .when(self.wrap_tabs, |this| {
+                        this.min_w_0()
+                            .max_w(rems(MAX_WRAPPED_TAB_CONTENT_WIDTH_REMS))
+                            .overflow_hidden()
+                    })
                     .children(if let Some(icon) = icon {
                         Some(icon)
                     } else if can_toggle_read_only && !capability.editable() {
@@ -3538,8 +3560,14 @@ impl Pane {
             .enumerate()
             .zip(tab_details(&self.items, window, cx))
             .map(|((ix, item), detail)| {
-                self.render_tab(ix, &**item, detail, &focus_handle, window, cx)
-                    .into_any_element()
+                let tab = self.render_tab(ix, &**item, detail, &focus_handle, window, cx);
+                if self.wrap_tabs {
+                    // The right-click menu puts each tab in an unstyled box that sizes
+                    // to the whole title, so cap that box at the tab bar's width.
+                    div().min_w_0().max_w_full().child(tab).into_any_element()
+                } else {
+                    tab.into_any_element()
+                }
             })
             .collect::<Vec<_>>();
         let tab_count = tab_items.len();
@@ -3592,7 +3620,8 @@ impl Pane {
     ) -> TabBar {
         tab_bar
             .when(
-                self.display_nav_history_buttons.unwrap_or_default(),
+                // Wrapped tabs need the width more; GoBack and GoForward stay bound.
+                self.display_nav_history_buttons.unwrap_or_default() && !self.wrap_tabs,
                 |tab_bar| {
                     tab_bar
                         .start_child(navigate_backward)
@@ -3610,6 +3639,35 @@ impl Pane {
                     tab_bar
                 }
             })
+            .when(self.wrap_tabs && self.show_tab_bar_buttons, |tab_bar| {
+                tab_bar.end_children(self.render_show_all_tabs_button(cx))
+            })
+    }
+
+    fn render_show_all_tabs_button(&self, cx: &App) -> Option<IconButton> {
+        // `tab_switcher` depends on this crate, so its action is built by name.
+        let show_all_tabs = match cx.build_action("tab_switcher::ToggleAll", None) {
+            Ok(action) => action,
+            Err(error) => {
+                log::debug!("not showing the all tabs button: {error:?}");
+                return None;
+            }
+        };
+        let focus_handle = self.focus_handle.clone();
+        Some(
+            IconButton::new("show_all_tabs", IconName::ListTree)
+                .icon_size(IconSize::Small)
+                .tooltip({
+                    let show_all_tabs = show_all_tabs.boxed_clone();
+                    let focus_handle = focus_handle.clone();
+                    move |_window, cx| {
+                        Tooltip::for_action_in("Show All Tabs", &*show_all_tabs, &focus_handle, cx)
+                    }
+                })
+                .on_click(move |_, window, cx| {
+                    focus_handle.dispatch_action(&*show_all_tabs, window, cx)
+                }),
+        )
     }
 
     fn render_single_row_tab_bar(
@@ -3622,6 +3680,24 @@ impl Pane {
         window: &mut Window,
         cx: &mut Context<Pane>,
     ) -> AnyElement {
+        if self.wrap_tabs {
+            if !self.suppress_scroll {
+                self.tab_bar_scroll_handle
+                    .scroll_to_item(self.active_item_index);
+            }
+            let mut tabs = pinned_tabs;
+            tabs.extend(unpinned_tabs);
+            let tab_bar = self.configure_tab_bar_start(
+                TabBar::new("tab_bar").wrap(true),
+                navigate_backward,
+                navigate_forward,
+                window,
+                cx,
+            );
+            return tab_bar
+                .child(self.render_unpinned_tabs_container(tabs, tab_count, cx))
+                .into_any_element();
+        }
         let tab_bar = self
             .configure_tab_bar_start(
                 TabBar::new("tab_bar"),
@@ -3677,16 +3753,18 @@ impl Pane {
                     .children(pinned_tabs)
                     .child(self.render_pinned_tab_bar_drop_target(cx)),
             );
+        if self.wrap_tabs && !self.suppress_scroll && !self.is_tab_pinned(self.active_item_index) {
+            self.tab_bar_scroll_handle
+                .scroll_to_item(self.active_item_index - self.pinned_tab_count);
+        }
         v_flex()
             .w_full()
             .flex_none()
             .child(pinned_tab_bar)
             .child(
-                TabBar::new("unpinned_tab_bar").child(self.render_unpinned_tabs_container(
-                    unpinned_tabs,
-                    tab_count,
-                    cx,
-                )),
+                TabBar::new("unpinned_tab_bar")
+                    .wrap(self.wrap_tabs)
+                    .child(self.render_unpinned_tabs_container(unpinned_tabs, tab_count, cx)),
             )
             .into_any_element()
     }
@@ -3697,9 +3775,23 @@ impl Pane {
         tab_count: usize,
         cx: &mut Context<Pane>,
     ) -> impl IntoElement {
+        let available_rows = if unpinned_tabs.len() < tab_count {
+            MAX_WRAPPED_TAB_ROWS - 1.
+        } else {
+            MAX_WRAPPED_TAB_ROWS
+        };
+        let max_wrapped_height = Tab::container_height(cx) * available_rows;
         h_flex()
             .id("unpinned tabs")
-            .overflow_x_scroll()
+            .map(|this| {
+                if self.wrap_tabs {
+                    this.flex_wrap()
+                        .max_h(max_wrapped_height)
+                        .overflow_y_scroll()
+                } else {
+                    this.overflow_x_scroll()
+                }
+            })
             .w_full()
             .track_scroll(&self.tab_bar_scroll_handle)
             .on_scroll(cx.listener(|this, _, _, _| {
@@ -3716,9 +3808,12 @@ impl Pane {
     ) -> impl IntoElement {
         div()
             .id("tab_bar_drop_target")
-            .min_w_6()
+            .when(!self.wrap_tabs, |this| this.min_w_6())
             .h(Tab::container_height(cx))
             .flex_grow_1()
+            .when(self.wrap_tabs, |this| {
+                this.border_b_1().border_color(cx.theme().colors().border)
+            })
             // HACK: This empty child is currently necessary to force the drop target to appear
             // despite us setting a min width above.
             .child("")
@@ -8901,6 +8996,347 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn test_wrapped_tab_bar_wraps_tabs_and_keeps_keyboard_history(cx: &mut TestAppContext) {
+        init_test(cx);
+        set_tab_bar_wrap(cx, true);
+        let fs = FakeFs::new(cx.executor());
+
+        let project = Project::test(fs, None, cx).await;
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| Workspace::test_new(project, window, cx));
+        let pane = workspace.read_with(cx, |workspace, _| workspace.active_pane().clone());
+
+        cx.simulate_resize(size(px(300.), px(400.)));
+        for label in ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"] {
+            add_labeled_item(&pane, label, false, cx);
+        }
+        cx.run_until_parked();
+
+        let first_tab_bounds = cx.debug_bounds("TAB-0").expect("tab A should render");
+        let last_tab_bounds = cx.debug_bounds("TAB-9").expect("tab J should render");
+        let scroll_handle = pane.read_with(cx, |pane, _| pane.tab_bar_scroll_handle.clone());
+        assert!(
+            last_tab_bounds.top() > first_tab_bounds.top(),
+            "tabs that don't fit one row should wrap onto the next row"
+        );
+        assert_eq!(scroll_handle.max_offset().x, px(0.));
+        assert!(last_tab_bounds.right() <= scroll_handle.bounds().right());
+        assert!(
+            cx.debug_bounds("ICON-ArrowLeft").is_none()
+                && cx.debug_bounds("ICON-ArrowRight").is_none(),
+            "wrapped tab bars should not show history buttons"
+        );
+
+        pane.update_in(cx, |pane, window, cx| pane.focus_active_item(window, cx));
+        cx.dispatch_action(GoBack);
+        cx.run_until_parked();
+        assert_item_labels(
+            &pane,
+            ["A", "B", "C", "D", "E", "F", "G", "H", "I*", "J"],
+            cx,
+        );
+    }
+
+    #[gpui::test]
+    async fn test_wrapped_tab_bar_caps_rows_and_reveals_active_tab(cx: &mut TestAppContext) {
+        init_test(cx);
+        set_tab_bar_wrap(cx, true);
+        let fs = FakeFs::new(cx.executor());
+
+        let project = Project::test(fs, None, cx).await;
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| Workspace::test_new(project, window, cx));
+        let pane = workspace.read_with(cx, |workspace, _| workspace.active_pane().clone());
+
+        cx.simulate_resize(size(px(300.), px(600.)));
+        for index in 0..40 {
+            add_labeled_item(&pane, &format!("Tab {index}"), false, cx);
+        }
+        cx.run_until_parked();
+
+        let tab_height = cx.update(|_, cx| Tab::container_height(cx));
+        let scroll_handle = pane.read_with(cx, |pane, _| pane.tab_bar_scroll_handle.clone());
+        assert!(
+            scroll_handle.bounds().size.height <= tab_height * 3.,
+            "wrapped tabs should take at most three rows"
+        );
+        assert!(
+            scroll_handle.max_offset().y > px(0.),
+            "rows beyond the third should scroll vertically"
+        );
+        assert_tab_in_view(cx, "TAB-39", &scroll_handle);
+
+        set_pinned_tabs_separate_row(cx, true);
+        pane.update_in(cx, |pane, window, cx| pane.pin_tab_at(0, window, cx));
+        cx.run_until_parked();
+        let pinned = cx.debug_bounds("pinned_tabs_row").expect("pinned row");
+        assert!(
+            scroll_handle.bounds().size.height + pinned.size.height <= tab_height * 3.,
+            "the pinned row counts toward the three-row limit"
+        );
+        assert_tab_in_view(cx, "TAB-39", &scroll_handle);
+        set_pinned_tabs_separate_row(cx, false);
+        cx.run_until_parked();
+
+        pane.update_in(cx, |pane, window, cx| {
+            pane.activate_item(0, true, true, window, cx);
+        });
+        cx.run_until_parked();
+        assert_tab_in_view(cx, "TAB-0", &scroll_handle);
+
+        cx.simulate_resize(size(px(600.), px(600.)));
+        pane.update_in(cx, |pane, window, cx| {
+            pane.activate_item(20, true, true, window, cx);
+        });
+        cx.run_until_parked();
+        assert_tab_in_view(cx, "TAB-20", &scroll_handle);
+
+        // Narrowing the pane pushes the active tab onto a later row.
+        cx.simulate_resize(size(px(300.), px(600.)));
+        cx.run_until_parked();
+        assert_tab_in_view(cx, "TAB-20", &scroll_handle);
+    }
+
+    #[gpui::test]
+    async fn test_wrapped_tab_bar_with_pinned_tabs(cx: &mut TestAppContext) {
+        init_test(cx);
+        set_tab_bar_wrap(cx, true);
+        let fs = FakeFs::new(cx.executor());
+
+        let project = Project::test(fs, None, cx).await;
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| Workspace::test_new(project, window, cx));
+        let pane = workspace.read_with(cx, |workspace, _| workspace.active_pane().clone());
+
+        cx.simulate_resize(size(px(300.), px(600.)));
+        for label in ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L"] {
+            add_labeled_item(&pane, label, false, cx);
+        }
+        pane.update_in(cx, |pane, window, cx| {
+            pane.pin_tab_at(0, window, cx);
+            pane.pin_tab_at(1, window, cx);
+        });
+        assert_item_labels(
+            &pane,
+            [
+                "A!", "B!", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L*",
+            ],
+            cx,
+        );
+        cx.run_until_parked();
+
+        assert!(cx.debug_bounds("pinned_tabs_row").is_none());
+        let pinned_tab_bounds = cx.debug_bounds("TAB-0").expect("tab A should render");
+        let unpinned_tab_bounds = cx.debug_bounds("TAB-2").expect("tab C should render");
+        assert_eq!(
+            pinned_tab_bounds.top(),
+            unpinned_tab_bounds.top(),
+            "pinned tabs should share the wrapped rows by default"
+        );
+        let scroll_handle = pane.read_with(cx, |pane, _| pane.tab_bar_scroll_handle.clone());
+        pane.update_in(cx, |pane, window, cx| {
+            pane.activate_item(1, true, true, window, cx);
+        });
+        cx.run_until_parked();
+        assert_tab_in_view(cx, "TAB-1", &scroll_handle);
+
+        set_pinned_tabs_separate_row(cx, true);
+        cx.run_until_parked();
+
+        assert!(cx.debug_bounds("pinned_tabs_row").is_some());
+        let pinned_tab_bounds = cx.debug_bounds("TAB-0").expect("tab A should render");
+        let first_unpinned_tab_bounds = cx.debug_bounds("TAB-2").expect("tab C should render");
+        let last_unpinned_tab_bounds = cx.debug_bounds("TAB-11").expect("tab L should render");
+        assert!(first_unpinned_tab_bounds.top() > pinned_tab_bounds.top());
+        assert!(
+            last_unpinned_tab_bounds.top() > first_unpinned_tab_bounds.top(),
+            "unpinned tabs should wrap below the pinned row"
+        );
+
+        pane.update_in(cx, |pane, window, cx| {
+            pane.activate_item(11, true, true, window, cx);
+        });
+        cx.run_until_parked();
+        assert_tab_in_view(cx, "TAB-11", &scroll_handle);
+    }
+
+    #[gpui::test]
+    async fn test_wrapped_tab_bar_selects_and_drags_across_rows(cx: &mut TestAppContext) {
+        init_test(cx);
+        set_tab_bar_wrap(cx, true);
+        let fs = FakeFs::new(cx.executor());
+
+        let project = Project::test(fs, None, cx).await;
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| Workspace::test_new(project, window, cx));
+        let pane = workspace.read_with(cx, |workspace, _| workspace.active_pane().clone());
+
+        cx.simulate_resize(size(px(300.), px(400.)));
+        for label in ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"] {
+            add_labeled_item(&pane, label, false, cx);
+        }
+        cx.run_until_parked();
+
+        let tab_a_bounds = cx.debug_bounds("TAB-0").expect("tab A should render");
+        let tab_j_bounds = cx.debug_bounds("TAB-9").expect("tab J should render");
+        assert!(tab_j_bounds.top() > tab_a_bounds.top());
+
+        pane.update_in(cx, |pane, window, cx| {
+            pane.activate_item(0, true, true, window, cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_click(tab_j_bounds.center(), Modifiers::default());
+        cx.run_until_parked();
+        assert_item_labels(
+            &pane,
+            ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J*"],
+            cx,
+        );
+
+        let tab_a_bounds = cx.debug_bounds("TAB-0").expect("tab A should render");
+        let tab_j_bounds = cx.debug_bounds("TAB-9").expect("tab J should render");
+        cx.simulate_event(MouseDownEvent {
+            position: tab_a_bounds.center(),
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        cx.run_until_parked();
+        cx.simulate_event(MouseMoveEvent {
+            position: tab_j_bounds.center(),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        });
+        cx.run_until_parked();
+        cx.simulate_event(MouseUpEvent {
+            position: tab_j_bounds.center(),
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        });
+        cx.run_until_parked();
+
+        assert_item_labels(
+            &pane,
+            ["B", "C", "D", "E", "F", "G", "H", "I", "J", "A*"],
+            cx,
+        );
+    }
+
+    struct LongTitleItem {
+        focus_handle: FocusHandle,
+        title: SharedString,
+    }
+
+    impl EventEmitter<()> for LongTitleItem {}
+
+    impl Focusable for LongTitleItem {
+        fn focus_handle(&self, _cx: &App) -> FocusHandle {
+            self.focus_handle.clone()
+        }
+    }
+
+    impl Render for LongTitleItem {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            gpui::Empty
+        }
+    }
+
+    impl Item for LongTitleItem {
+        type Event = ();
+
+        fn tab_content_text(&self, _detail: usize, _cx: &App) -> SharedString {
+            self.title.clone()
+        }
+    }
+
+    #[gpui::test]
+    async fn test_wrapped_tab_bar_fits_long_unicode_titles_in_narrow_pane(cx: &mut TestAppContext) {
+        init_test(cx);
+        set_tab_bar_wrap(cx, true);
+        let fs = FakeFs::new(cx.executor());
+
+        let project = Project::test(fs, None, cx).await;
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| Workspace::test_new(project, window, cx));
+        let pane = workspace.read_with(cx, |workspace, _| workspace.active_pane().clone());
+
+        cx.simulate_resize(size(px(160.), px(400.)));
+        pane.update_in(cx, |pane, window, cx| {
+            let item = cx.new(|cx| LongTitleItem {
+                focus_handle: cx.focus_handle(),
+                title: "海洋観測_ملاحظات_résumé_🦀_".repeat(6).into(),
+            });
+            pane.add_item(Box::new(item), true, true, None, window, cx);
+        });
+        add_labeled_item(&pane, "B", false, cx);
+        cx.run_until_parked();
+
+        let scroll_handle = pane.read_with(cx, |pane, _| pane.tab_bar_scroll_handle.clone());
+        let scroll_bounds = scroll_handle.bounds();
+        let long_tab_bounds = cx.debug_bounds("TAB-0").expect("long tab should render");
+        assert!(long_tab_bounds.left() >= scroll_bounds.left());
+        assert!(
+            long_tab_bounds.right() <= scroll_bounds.right(),
+            "a long title should not push its tab past a narrow pane: \
+            tab {long_tab_bounds:?}, tab bar {scroll_bounds:?}"
+        );
+        assert_eq!(scroll_handle.max_offset().x, px(0.));
+    }
+
+    #[gpui::test]
+    async fn test_wrapped_tab_bar_toggles_back_to_single_row(cx: &mut TestAppContext) {
+        init_test(cx);
+        set_tab_bar_wrap(cx, true);
+        let fs = FakeFs::new(cx.executor());
+
+        let project = Project::test(fs, None, cx).await;
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| Workspace::test_new(project, window, cx));
+        let pane = workspace.read_with(cx, |workspace, _| workspace.active_pane().clone());
+
+        cx.simulate_resize(size(px(300.), px(600.)));
+        for index in 0..40 {
+            add_labeled_item(&pane, &format!("Tab {index}"), false, cx);
+        }
+        cx.run_until_parked();
+        let scroll_handle = pane.read_with(cx, |pane, _| pane.tab_bar_scroll_handle.clone());
+        assert!(scroll_handle.offset().y < px(0.));
+
+        set_tab_bar_wrap(cx, false);
+        cx.run_until_parked();
+
+        let first_tab_bounds = cx.debug_bounds("TAB-0").expect("first tab should render");
+        let last_tab_bounds = cx.debug_bounds("TAB-39").expect("last tab should render");
+        assert_eq!(first_tab_bounds.top(), last_tab_bounds.top());
+        assert_eq!(scroll_handle.offset().y, px(0.));
+        assert!(scroll_handle.max_offset().x > px(0.));
+        assert_tab_in_view(cx, "TAB-39", &scroll_handle);
+        assert!(cx.debug_bounds("ICON-ArrowLeft").is_some());
+        assert!(cx.debug_bounds("ICON-ArrowRight").is_some());
+    }
+
+    #[track_caller]
+    fn assert_tab_in_view(
+        cx: &mut VisualTestContext,
+        selector: &'static str,
+        scroll_handle: &ScrollHandle,
+    ) {
+        let tab_bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} should render"));
+        let scroll_bounds = scroll_handle.bounds();
+        assert!(
+            tab_bounds.top() >= scroll_bounds.top()
+                && tab_bounds.bottom() <= scroll_bounds.bottom()
+                && tab_bounds.left() >= scroll_bounds.left()
+                && tab_bounds.right() <= scroll_bounds.right(),
+            "{selector} at {tab_bounds:?} should be inside the tab bar viewport {scroll_bounds:?}"
+        );
+    }
+
+    #[gpui::test]
     async fn test_close_all_items_including_pinned(cx: &mut TestAppContext) {
         init_test(cx);
         let fs = FakeFs::new(cx.executor());
@@ -9376,6 +9812,14 @@ mod tests {
                     .tab_bar
                     .get_or_insert_default()
                     .show_pinned_tabs_in_separate_row = Some(enabled);
+            });
+        });
+    }
+
+    fn set_tab_bar_wrap(cx: &mut TestAppContext, enabled: bool) {
+        cx.update_global(|store: &mut SettingsStore, cx| {
+            store.update_user_settings(cx, |settings| {
+                settings.tab_bar.get_or_insert_default().wrap = Some(enabled);
             });
         });
     }

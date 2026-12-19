@@ -1,4 +1,3 @@
-use agent_settings::AgentSettings;
 use collections::{HashMap, HashSet};
 use editor::{
     ConflictsOurs, ConflictsOursMarker, ConflictsOuter, ConflictsTheirs, ConflictsTheirsMarker,
@@ -16,12 +15,9 @@ use project::{
 };
 use settings::Settings;
 use std::{ops::Range, sync::Arc};
-use ui::{ButtonLike, Divider, Tooltip, prelude::*};
+use ui::{ButtonLike, Tooltip, prelude::*};
 use util::debug_panic;
 use workspace::{HideStatusItem, StatusItemView, Workspace, item::ItemHandle};
-use zed_actions::agent::{
-    ConflictContent, ResolveConflictedFilesWithAgent, ResolveConflictsWithAgent,
-};
 
 pub(crate) struct ConflictAddon {
     buffers: HashMap<BufferId, BufferConflicts>,
@@ -337,8 +333,6 @@ fn render_conflict_buttons(
     editor: WeakEntity<Editor>,
     cx: &mut BlockContext,
 ) -> AnyElement {
-    let is_ai_enabled = AgentSettings::get_global(cx).enabled(cx);
-
     h_flex()
         .id(cx.block_id)
         .h(cx.line_height)
@@ -387,7 +381,6 @@ fn render_conflict_buttons(
             Button::new("both", "Use Both")
                 .label_size(LabelSize::Small)
                 .on_click({
-                    let editor = editor.clone();
                     let conflict = conflict.clone();
                     let ours = conflict.ours.clone();
                     let theirs = conflict.theirs.clone();
@@ -403,54 +396,6 @@ fn render_conflict_buttons(
                     }
                 }),
         )
-        .when(is_ai_enabled, |this| {
-            this.child(Divider::vertical()).child(
-                Button::new("resolve-with-agent", "Resolve with Agent")
-                    .label_size(LabelSize::Small)
-                    .start_icon(
-                        Icon::new(IconName::ZedAssistant)
-                            .size(IconSize::Small)
-                            .color(Color::Muted),
-                    )
-                    .on_click({
-                        let conflict = conflict.clone();
-                        move |_, window, cx| {
-                            let content = editor
-                                .update(cx, |editor, cx| {
-                                    let multibuffer = editor.buffer().read(cx);
-                                    let buffer_id = conflict.ours.end.buffer_id;
-                                    let buffer = multibuffer.buffer(buffer_id)?;
-                                    let buffer_read = buffer.read(cx);
-                                    let snapshot = buffer_read.snapshot();
-                                    let conflict_text = snapshot
-                                        .text_for_range(conflict.range.clone())
-                                        .collect::<String>();
-                                    let file_path = buffer_read
-                                        .file()
-                                        .and_then(|file| file.as_local())
-                                        .map(|f| f.abs_path(cx).to_string_lossy().to_string())
-                                        .unwrap_or_default();
-                                    Some(ConflictContent {
-                                        file_path,
-                                        conflict_text,
-                                        ours_branch_name: conflict.ours_branch_name.to_string(),
-                                        theirs_branch_name: conflict.theirs_branch_name.to_string(),
-                                    })
-                                })
-                                .ok()
-                                .flatten();
-                            if let Some(content) = content {
-                                window.dispatch_action(
-                                    Box::new(ResolveConflictsWithAgent {
-                                        conflicts: vec![content],
-                                    }),
-                                    cx,
-                                );
-                            }
-                        }
-                    }),
-            )
-        })
         .into_any()
 }
 
@@ -567,11 +512,7 @@ impl MergeConflictIndicator {
                 | GitStoreEvent::RepositoryUpdated(_, RepositoryEvent::StatusesChanged, _)
         );
 
-        let agent_settings = AgentSettings::get_global(cx);
-        if !agent_settings.enabled(cx)
-            || !agent_settings.show_merge_conflict_indicator
-            || !conflicts_changed
-        {
+        if !conflicts_changed {
             return;
         }
 
@@ -596,17 +537,6 @@ impl MergeConflictIndicator {
         }
     }
 
-    fn resolve_with_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.dispatch_action(
-            Box::new(ResolveConflictedFilesWithAgent {
-                conflicted_file_paths: self.conflicted_paths.clone(),
-            }),
-            cx,
-        );
-        self.dismissed = true;
-        cx.notify();
-    }
-
     fn dismiss(&mut self, _: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
         self.dismissed = true;
         cx.notify();
@@ -615,11 +545,10 @@ impl MergeConflictIndicator {
 
 impl Render for MergeConflictIndicator {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let agent_settings = AgentSettings::get_global(cx);
-        if !agent_settings.enabled(cx)
-            || !agent_settings.show_merge_conflict_indicator
-            || self.conflicted_paths.is_empty()
+        if self.conflicted_paths.is_empty()
             || self.dismissed
+            || !crate::git_panel_settings::GitPanelSettings::get_global(cx)
+                .show_merge_conflict_indicator
         {
             return Empty.into_any_element();
         }
@@ -627,7 +556,7 @@ impl Render for MergeConflictIndicator {
         let file_count = self.conflicted_paths.len();
 
         let message: SharedString = format!(
-            "Resolve Merge Conflict{} with Agent",
+            "View Merge Conflict{}",
             if file_count == 1 { "" } else { "s" }
         )
         .into();
@@ -656,6 +585,7 @@ impl Render for MergeConflictIndicator {
                     .aria_label(message.clone())
                     .child(
                         h_flex()
+                            .debug_selector(|| "merge-conflict-indicator".into())
                             .h_full()
                             .gap_1()
                             .child(
@@ -669,12 +599,16 @@ impl Render for MergeConflictIndicator {
                         Tooltip::with_meta(
                             tooltip_label.clone(),
                             None,
-                            "Click to Resolve with Agent",
+                            "Show Uncommitted Changes",
                             cx,
                         )
                     })
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.resolve_with_agent(window, cx);
+                    .on_click(cx.listener(|this, event, window, cx| {
+                        window.dispatch_action(
+                            Box::new(crate::git_panel::ShowUncommittedChanges),
+                            cx,
+                        );
+                        this.dismiss(event, window, cx);
                     })),
             )
             .child(
@@ -700,7 +634,7 @@ impl StatusItemView for MergeConflictIndicator {
     fn hide_setting(&self, _: &App) -> Option<HideStatusItem> {
         Some(HideStatusItem::new(|settings| {
             settings
-                .agent
+                .git
                 .get_or_insert_default()
                 .show_merge_conflict_indicator = Some(false);
         }))

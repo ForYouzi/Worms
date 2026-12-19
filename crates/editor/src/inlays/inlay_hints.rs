@@ -1730,7 +1730,9 @@ fn spawn_editor_hints_refresh(
 #[cfg(test)]
 pub mod tests {
     use super::{HintTarget, HoveredInlayHintCommand, LspInlayHintData};
-    use crate::editor_tests::{update_test_editor_settings, update_test_language_settings};
+    use crate::editor_tests::{
+        update_test_editor_settings, update_test_language_settings, use_upstream_text_sizes,
+    };
     use crate::hover_links::InlayHighlight;
     use crate::inlays::inlay_hints::InlayHintRefreshReason;
     use crate::scroll::Autoscroll;
@@ -3133,6 +3135,7 @@ pub mod tests {
                 ..InlayHintSettingsContent::default()
             })
         });
+        use_upstream_text_sizes(cx);
 
         let fs = FakeFs::new(cx.background_executor.clone());
         fs.insert_tree(

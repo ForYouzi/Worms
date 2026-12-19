@@ -373,15 +373,17 @@ pub struct SettingsContent {
 
     pub preview_tabs: Option<PreviewTabsSettingsContent>,
 
+    #[schemars(skip)]
     pub agent: Option<AgentSettingsContent>,
+    #[schemars(skip)]
     pub agent_servers: Option<AllAgentServersSettings>,
 
-    /// Configuration of audio in Zed.
+    #[serde(skip)]
     pub audio: Option<AudioSettingsContent>,
 
     /// Whether or not to automatically check for updates.
     ///
-    /// Default: true
+    /// Default: false
     pub auto_update: Option<bool>,
 
     /// This base keymap settings adjusts the default keybindings in Zed to be similar
@@ -391,7 +393,7 @@ pub struct SettingsContent {
     /// Default: Zed
     pub base_keymap: Option<BaseKeymapContent>,
 
-    /// Configuration for the collab panel visual settings.
+    #[serde(skip)]
     pub collaboration_panel: Option<PanelSettingsContent>,
 
     pub debugger: Option<DebuggerSettingsContent>,
@@ -435,8 +437,10 @@ pub struct SettingsContent {
 
     pub line_indicator_format: Option<LineIndicatorFormat>,
 
+    #[schemars(skip)]
     pub language_models: Option<AllLanguageModelSettingsContent>,
 
+    #[schemars(skip)]
     pub copilot: Option<CopilotSettingsContent>,
 
     pub outline_panel: Option<OutlinePanelSettingsContent>,
@@ -460,16 +464,12 @@ pub struct SettingsContent {
     /// The URL of the Zed server to connect to.
     pub server_url: Option<String>,
 
-    /// The URL used as the key for credential storage.
-    ///
-    /// When set, credentials are stored under this URL instead of `server_url`.
-    /// This allows running multiple Zed instances side by side without them
-    /// overwriting each other's keychain entries.
+    #[serde(skip)]
     pub credentials_url: Option<String>,
 
     /// Configuration for session-related features
     pub session: Option<SessionSettingsContent>,
-    /// Control what info is collected by Zed.
+    /// Control whether Worms sends diagnostics and usage data to Zed.
     pub telemetry: Option<TelemetrySettingsContent>,
 
     /// Configuration of the terminal in Zed.
@@ -477,12 +477,12 @@ pub struct SettingsContent {
 
     pub title_bar: Option<TitleBarSettingsContent>,
 
-    /// Whether or not to enable Vim mode.
+    /// Whether to enable Vim mode. Helix mode takes precedence.
     ///
-    /// Default: false
+    /// Default: true
     pub vim_mode: Option<bool>,
 
-    // Settings related to calls in Zed
+    #[serde(skip)]
     pub calls: Option<CallSettingsContent>,
 
     /// Settings for the which-key popup.
@@ -573,14 +573,15 @@ impl SettingsContent {
 
 fallible_options::flattened_deserialize!(SettingsContent {
     sections: { project, theme, extension, workspace, editor, remote },
+    skipped: { audio, collaboration_panel, credentials_url, calls },
     options: {
         call_hierarchy, command_palette, file_finder, git_panel, git_graph, tabs, tab_bar, tab_switcher, status_bar, preview_tabs, agent,
-        agent_servers, audio, auto_update, base_keymap, collaboration_panel, debugger, diagnostics,
+        agent_servers, auto_update, base_keymap, debugger, diagnostics,
         git,
         global_lsp_settings, image_viewer, markdown_preview, repl, helix_mode, hide_mouse,
         journal, log, line_indicator_format, language_models, copilot, outline_panel, project_panel,
-        node, proxy, reduce_motion, server_url, credentials_url, session, telemetry, terminal,
-        title_bar, vim_mode, calls, which_key, vim, modeline_lines, feature_flags,
+        node, proxy, reduce_motion, server_url, session, telemetry, terminal,
+        title_bar, vim_mode, which_key, vim, modeline_lines, feature_flags,
         instrumentation,
     },
     // A malformed permission policy must not be dropped in favor of default allowances.
@@ -774,30 +775,31 @@ impl From<Option<String>> for AudioOutputDeviceName {
     }
 }
 
-/// Control what info is collected by Zed.
+/// Control whether Worms sends diagnostics and usage data to Zed.
 #[with_fallible_options]
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Debug, MergeFrom)]
 pub struct TelemetrySettingsContent {
     /// Send debug info like crash reports.
     ///
-    /// Default: true
+    /// Default: false
     pub diagnostics: Option<bool>,
-    /// Send anonymized usage data like what languages you're using Zed with.
+    /// Send anonymized usage data, such as which languages you use.
     ///
-    /// Default: true
+    /// Default: false
     pub metrics: Option<bool>,
     /// Allow sending requests to Anthropic models that cannot be offered with
     /// Zero Data Retention.
     ///
     /// Default: false
+    #[schemars(skip)]
     pub anthropic_retention: Option<bool>,
 }
 
 impl Default for TelemetrySettingsContent {
     fn default() -> Self {
         Self {
-            diagnostics: Some(true),
-            metrics: Some(true),
+            diagnostics: Some(false),
+            metrics: Some(false),
             anthropic_retention: Some(false),
         }
     }
@@ -1178,9 +1180,7 @@ pub struct FileFinderSettingsContent {
     ///
     /// Default: Smart
     pub include_ignored: Option<IncludeIgnoredContent>,
-    /// Whether to include text channels in file finder results.
-    ///
-    /// Default: false
+    #[serde(skip)]
     pub include_channels: Option<bool>,
     /// Whether to pre-fill the file finder's query with the text selected in the
     /// focused item (e.g. an editor or a terminal) when it is opened.
@@ -1275,6 +1275,7 @@ pub struct VimSettingsContent {
     pub cursor_shape: Option<CursorShapeSettings>,
     /// When enabled, edit predictions are shown in Vim normal mode.
     /// By default, edit predictions are only shown in insert and replace modes.
+    #[schemars(skip)]
     pub show_edit_predictions_in_normal_mode: Option<bool>,
 }
 

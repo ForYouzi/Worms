@@ -246,7 +246,18 @@ impl Editor {
     }
 
     pub(super) fn soft_wrap_indent(&self, cx: &App) -> SoftWrapIndent {
-        self.buffer.read(cx).language_settings(cx).soft_wrap_indent
+        let indent = self.buffer.read(cx).language_settings(cx).soft_wrap_indent;
+        // Repeating two levels of indentation leaves only fragments of words at high zoom.
+        if indent == SoftWrapIndent::Same
+            && self.mode.is_full()
+            && self
+                .visible_column_count()
+                .is_some_and(|columns| columns < 16.)
+        {
+            SoftWrapIndent::None
+        } else {
+            indent
+        }
     }
 
     pub fn soft_wrap_mode(&self, cx: &App) -> SoftWrap {

@@ -77,6 +77,7 @@ macro_rules! flattened_deserialize {
     (@key $field:ident) => { stringify!($field) };
     ($type_name:ty {
         sections: { $($section:ident),* $(,)? },
+        $(skipped: { $($skipped:ident),* $(,)? },)?
         options: { $($option_field:ident $(: $option_key:literal)?),* $(,)? },
         defaults: { $($default_field:ident $(: $default_key:literal)?),* $(,)? } $(,)?
     }) => {
@@ -112,6 +113,7 @@ macro_rules! flattened_deserialize {
                     let rest = serde_json::Value::Object(object);
                     Ok(Self {
                         $($section: $crate::fallible_options::section(&rest)?,)*
+                        $($($skipped: Default::default(),)*)?
                         $($option_field,)*
                         $($default_field,)*
                     })

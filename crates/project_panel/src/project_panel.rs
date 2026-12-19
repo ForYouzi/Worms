@@ -6286,8 +6286,16 @@ impl ProjectPanel {
 
         div()
             .id(id.clone())
+            .debug_selector(|| format!("project_panel_entry_{file_name}"))
             .relative()
             .group(GROUP_NAME)
+            .when(
+                matches!(
+                    settings.entry_spacing,
+                    ProjectPanelEntrySpacing::Comfortable
+                ),
+                |this| this.py_0p5(),
+            )
             .when_some(
                 tooltip_path.and_then(|path| {
                     let delay = match settings.title_tooltip_delay {
@@ -8490,3 +8498,58 @@ fn explain_move_error(err: anyhow::Error, names: Option<&(String, String)>) -> a
 #[cfg(test)]
 mod project_panel_tests;
 mod tests;
+
+#[cfg(test)]
+mod entry_spacing_tests {
+    use super::*;
+    use crate::project_panel_tests::init_test;
+    use gpui::{TestAppContext, VisualTestContext};
+    use project::FakeFs;
+    use serde_json::json;
+    use workspace::MultiWorkspace;
+
+    #[gpui::test]
+    async fn test_comfortable_rows_add_room_around_entries(cx: &mut TestAppContext) {
+        init_test(cx);
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree("/root", json!({ "a.txt": "", "b.txt": "" }))
+            .await;
+        let project = Project::test(fs.clone(), ["/root".as_ref()], cx).await;
+        let window =
+            cx.add_window(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+        let workspace = window
+            .read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone())
+            .expect("window is open");
+        let cx = &mut VisualTestContext::from_window(window.into(), cx);
+        let panel = workspace.update_in(cx, ProjectPanel::new);
+        workspace.update_in(cx, |workspace, window, cx| {
+            workspace.add_panel(panel.clone(), window, cx);
+            workspace.open_panel::<ProjectPanel>(window, cx);
+        });
+        cx.run_until_parked();
+
+        let row_height = |entry_spacing: ProjectPanelEntrySpacing, cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                cx.update_global::<SettingsStore, _>(|store, cx| {
+                    store.update_user_settings(cx, |settings| {
+                        settings.project_panel.get_or_insert_default().entry_spacing =
+                            Some(entry_spacing);
+                    });
+                });
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.debug_bounds("project_panel_entry_a.txt")
+                .expect("entry row is rendered")
+                .size
+                .height
+        };
+
+        let standard = row_height(ProjectPanelEntrySpacing::Standard, cx);
+        let comfortable = row_height(ProjectPanelEntrySpacing::Comfortable, cx);
+        assert!(
+            comfortable - standard > px(2.),
+            "comfortable rows ({comfortable:?}) should be roomier than standard rows ({standard:?})"
+        );
+    }
+}

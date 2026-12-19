@@ -22,16 +22,18 @@ use rpc::{AnyProtoClient, TypedEnvelope, proto};
 use schemars::JsonSchema;
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
-use settings::{AgentConfigOptionValue, RegisterSetting, SettingsStore, update_settings_file};
+use settings::{
+    AgentConfigOptionValue, RegisterSetting, Settings as _, SettingsStore, update_settings_file,
+};
 use url::Url;
 use util::{ResultExt as _, debug_panic};
 
-use crate::ProjectEnvironment;
 use crate::agent_registry_store::{AgentRegistryStore, RegistryAgent, RegistryTargetConfig};
 pub use crate::registry_archive::InstallationLease as AgentInstallationLease;
 use crate::registry_archive::{self, ArchiveSpec, sanitize_path_component};
 use crate::registry_npm::NpmPackageSpec;
 use crate::worktree_store::WorktreeStore;
+use crate::{DisableAiSettings, ProjectEnvironment};
 
 #[derive(Deserialize, Serialize, Clone, PartialEq, Eq, JsonSchema)]
 pub struct AgentServerCommand {
@@ -315,6 +317,12 @@ impl AgentServerStore {
     }
 
     fn reregister_agents(&mut self, cx: &mut Context<Self>) {
+        // Agents are an AI feature, so none may become launchable while AI is disabled.
+        if DisableAiSettings::get_global(cx).disable_ai {
+            self.external_agents.clear();
+            return;
+        }
+
         let AgentServerStoreState::Local {
             managed_resources,
             fs,
@@ -1497,7 +1505,7 @@ impl From<settings::CustomAgentServerSettings> for CustomAgentServerSettings {
 
 impl settings::Settings for AllAgentServersSettings {
     fn from_settings(content: &settings::SettingsContent) -> Self {
-        let agent_settings = content.agent_servers.clone().unwrap();
+        let agent_settings = content.agent_servers.clone().unwrap_or_default();
         Self(
             agent_settings
                 .0
@@ -1526,7 +1534,6 @@ mod tests {
     use gpui::TestAppContext;
     #[cfg(feature = "test-support")]
     use http_client::{AsyncBody, FakeHttpClient, Response};
-    use settings::Settings as _;
 
     #[cfg(feature = "test-support")]
     const TEST_ARCHIVE_URL: &str = "https://example.test/agent";
@@ -1691,6 +1698,29 @@ mod tests {
             assert_eq!(package.install_argument, argument);
         }
         Ok(())
+    }
+
+    #[test]
+    fn omitted_agent_servers_settings_are_empty() {
+        let settings =
+            AllAgentServersSettings::from_settings(&settings::SettingsContent::default());
+        assert!(settings.is_empty());
+    }
+
+    #[cfg(not(feature = "upstream-ai-tests"))]
+    #[gpui::test]
+    fn test_agents_stay_unregistered_when_ai_is_disabled(cx: &mut TestAppContext) {
+        init_test_settings(cx);
+        let registry = init_registry(cx, vec![make_npx_agent("test-agent", "1.0.0")]);
+        set_registry_settings(cx, &["test-agent"]);
+        let store = create_agent_server_store(cx);
+        store.read_with(cx, |store, _| assert!(!store.has_external_agents()));
+
+        registry.update(cx, |store, cx| {
+            store.set_agents(vec![make_npx_agent("test-agent", "2.0.0")], cx);
+        });
+        cx.run_until_parked();
+        store.read_with(cx, |store, _| assert!(!store.has_external_agents()));
     }
 
     #[cfg(unix)]
@@ -2143,6 +2173,7 @@ printf '%s' 'repaired agent' > node_modules/@scope/agent/bin/agent.js
         assert_eq!(download_count.load(Ordering::SeqCst), 1);
     }
 
+    #[cfg(feature = "upstream-ai-tests")]
     #[gpui::test]
     fn test_version_change_sends_notification(cx: &mut TestAppContext) {
         init_test_settings(cx);
@@ -2182,6 +2213,7 @@ printf '%s' 'repaired agent' > node_modules/@scope/agent/bin/agent.js
         assert_eq!(rx.borrow().as_deref(), Some("2.0.0"));
     }
 
+    #[cfg(feature = "upstream-ai-tests")]
     #[gpui::test]
     fn test_same_version_preserves_tx(cx: &mut TestAppContext) {
         init_test_settings(cx);
@@ -2220,6 +2252,7 @@ printf '%s' 'repaired agent' > node_modules/@scope/agent/bin/agent.js
         });
     }
 
+    #[cfg(feature = "upstream-ai-tests")]
     #[gpui::test]
     fn test_no_tx_stored_does_not_panic_on_version_change(cx: &mut TestAppContext) {
         init_test_settings(cx);
@@ -2234,6 +2267,7 @@ printf '%s' 'repaired agent' > node_modules/@scope/agent/bin/agent.js
         cx.run_until_parked();
     }
 
+    #[cfg(feature = "upstream-ai-tests")]
     #[gpui::test]
     fn test_multiple_agents_independent_notifications(cx: &mut TestAppContext) {
         init_test_settings(cx);

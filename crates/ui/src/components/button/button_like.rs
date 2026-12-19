@@ -1,8 +1,8 @@
 use documented::Documented;
 use gpui::{
     AnyElement, AnyView, ClickEvent, CursorStyle, DefiniteLength, FocusHandle, Hsla, Length,
-    MouseButton, MouseClickEvent, MouseDownEvent, MouseUpEvent, Rems, Role, StyleRefinement,
-    Toggled, relative, transparent_black,
+    MouseButton, MouseClickEvent, MouseDownEvent, MouseUpEvent, Rems, Role, Toggled, relative,
+    transparent_black,
 };
 use smallvec::SmallVec;
 
@@ -835,17 +835,20 @@ impl RenderOnce for ButtonLike {
             .when(!self.disabled, |this| {
                 let hovered_style = style.hovered(self.layer, cx);
                 let hover_background = self.hover_background.unwrap_or(hovered_style.background);
-                let focus_color = |refinement: StyleRefinement| refinement.bg(hover_background);
+                let focus_color = cx.theme().colors().border_focused;
 
                 this.cursor(self.cursor_style)
-                    .hover(focus_color)
-                    .map(|this| {
+                    .hover(|style| style.bg(hover_background))
+                    .focus_visible(|style| {
                         if is_outlined {
-                            this.focus_visible(|s| {
-                                s.border_color(cx.theme().colors().border_focused)
-                            })
+                            style.border_color(focus_color)
                         } else {
-                            this.focus_visible(focus_color)
+                            // An inset ring preserves the hit box and isn't clipped by the toolbar.
+                            style.bg(hover_background).shadow(vec![
+                                gpui::BoxShadow::new(px(0.), px(0.), focus_color)
+                                    .spread_radius(px(2.))
+                                    .inset(),
+                            ])
                         }
                     })
                     .active(|active| active.bg(active_background))

@@ -116,6 +116,7 @@ fn split_paths_and_urls(paths_or_urls: &[String]) -> (Vec<String>, Vec<String>) 
     let mut urls = vec![];
     for path in paths_or_urls {
         if path.starts_with("zed://")
+            || path.starts_with("worms://")
             || path.starts_with("http://")
             || path.starts_with("https://")
             || path.starts_with("file://")
@@ -135,13 +136,13 @@ fn split_paths_and_urls(paths_or_urls: &[String]) -> (Vec<String>, Vec<String>) 
 // This part of code is mostly from crates/cli/src/main.rs
 fn send_args_to_instance(args: &Args) -> anyhow::Result<()> {
     if let Some(dock_menu_action_idx) = args.dock_action {
-        let url = format!("zed-dock-action://{}", dock_menu_action_idx);
+        let url = format!("{}{dock_menu_action_idx}", cli::DOCK_ACTION_URL_PREFIX);
         return write_message_to_instance_pipe(url.as_bytes());
     }
 
     let (server, server_name) =
         IpcOneShotServer::<IpcHandshake>::new().context("Handshake before Zed spawn")?;
-    let url = format!("zed-cli://{server_name}");
+    let url = format!("{}{server_name}", cli::CLI_URL_PREFIX);
 
     let request = {
         let (paths, urls) = split_paths_and_urls(&args.paths_or_urls);
@@ -274,10 +275,15 @@ mod tests {
         let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
         let canonical = std::fs::canonicalize(file).unwrap();
         let url = "zed://file/C:/project/main.rs:3";
+        let worms_url = "worms://file/C:/project/main.rs:3";
 
-        let (paths, urls) = split_paths_and_urls(&[format!("{file}:2:5"), url.to_string()]);
+        let (paths, urls) = split_paths_and_urls(&[
+            format!("{file}:2:5"),
+            url.to_string(),
+            worms_url.to_string(),
+        ]);
 
         assert_eq!(paths, [format!("{}:2:5", canonical.display())]);
-        assert_eq!(urls, [url]);
+        assert_eq!(urls, [url, worms_url]);
     }
 }

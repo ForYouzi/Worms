@@ -4,7 +4,6 @@ Clean up the community pull request queue:
     - retry CLA check and close PRs if that didn't help
     - close stale draft PRs (including staff's)
     - close stale PRs with changes requested
-    - close PRs labeled "no self-review" that keep the README notice
 
 Requires: requests
 """
@@ -28,9 +27,6 @@ REPO_NAME = "zed"
 COMMUNITY_BOT_LOGIN = "zed-community-bot"
 CLA_SIGNED_LABEL = "cla-signed"
 NEVER_STALE_LABEL = "never stale"
-NO_SELF_REVIEW_LABEL = "no self-review"
-# Must match SELF_REVIEW_MARKER in script/danger/dangerfile.ts.
-SELF_REVIEW_MARKER = "Remove this line to confirm you've reviewed this PR before submitting."
 
 CLA_RETRY_AFTER = timedelta(days=7)
 CLA_CLOSE_AFTER_RETRY = timedelta(days=1)
@@ -39,8 +35,6 @@ DRAFT_CLOSE_AFTER_PING = timedelta(days=7)
 CHANGES_REQUESTED_PING_AFTER = timedelta(days=14)
 CHANGES_REQUESTED_CLOSE_AFTER_PING = timedelta(days=7)
 CHANGES_REQUESTED_CLOSE_AFTER_ACK = timedelta(days=14)
-NO_SELF_REVIEW_PING_AFTER = timedelta(days=1)
-NO_SELF_REVIEW_CLOSE_AFTER_PING = timedelta(days=3)
 
 CLA_CLOSE_MARKER = "<!-- zed-community-automation:close-reason=CLA-not-signed -->"
 # Pings posted before the rename carry the old name, so the marker keeps it.
@@ -49,8 +43,6 @@ DRAFT_CLOSE_MARKER = "<!-- zed-community-automation:close-reason=stale_draft -->
 CHANGES_REQUESTED_PING_MARKER = "<!-- zed-community-automation:changes-requested-ping -->"
 CHANGES_REQUESTED_ACK_MARKER = "<!-- zed-community-automation:changes-requested-ack -->"
 CHANGES_REQUESTED_CLOSE_MARKER = "<!-- zed-community-automation:close-reason=changes-requested-inactive -->"
-NO_SELF_REVIEW_PING_MARKER = "<!-- zed-community-automation:no-self-review-ping -->"
-NO_SELF_REVIEW_CLOSE_MARKER = "<!-- zed-community-automation:close-reason=no-self-review -->"
 
 CLA_RETRY_COMMENT = "@cla-bot check"
 
@@ -108,20 +100,6 @@ CHANGES_REQUESTED_CLOSE_COMMENT = f"""{CHANGES_REQUESTED_CLOSE_MARKER}
 Closing this pull request because no new commits were pushed by the deadline in this bot's comment above.
 
 Inactive pull requests are closed to keep the review queue focused. This pull request can't be reopened. To continue this work, open a new pull request with the requested changes and link to this one so reviewers can see the earlier discussion."""
-
-NO_SELF_REVIEW_PING_COMMENT = f"""{NO_SELF_REVIEW_PING_MARKER}
-
-This pull request will be closed automatically on the {{closing_date}} because it has a notice at the top of `README.md` that asks to be removed before submitting to confirm that you've reviewed the changes yourself.
-
-To keep this pull request open, do both of the following:
-- Remove the two-line `> [!IMPORTANT]` notice from the top of `README.md` and push the change.
-- Leave a comment describing how you, the human, tested your changes manually: what you did, what happened, which platforms you tested on. Screenshots/videos are especially helpful."""
-
-NO_SELF_REVIEW_CLOSE_COMMENT = f"""{NO_SELF_REVIEW_CLOSE_MARKER}
-
-Closing this pull request because the notice in `README.md` wasn't removed, or no comment was posted by the author, by the deadline in this bot's comment above.
-
-This pull request can't be reopened. To continue this work, review and test your changes, then open a new pull request without the notice in `README.md` and with a description of how you tested them."""
 
 SUMMARY_FRAGMENT = """
 fragment Summary on PullRequest {
@@ -197,7 +175,6 @@ def fetch_pull_request(number):
               timelineItems(
                 last: 100,
                 itemTypes: [
-                  LABELED_EVENT,
                   REOPENED_EVENT,
                   READY_FOR_REVIEW_EVENT,
                   REVIEW_REQUESTED_EVENT,
@@ -206,20 +183,10 @@ def fetch_pull_request(number):
               ) {
                 nodes {
                   __typename
-                  ... on LabeledEvent { createdAt label { name } }
                   ... on ReopenedEvent { createdAt }
                   ... on ReadyForReviewEvent { createdAt }
                   ... on ReviewRequestedEvent { createdAt }
                   ... on PullRequestReview { submittedAt author { login } }
-                }
-              }
-              headCommit: commits(last: 1) {
-                nodes {
-                  commit {
-                    file(path: "README.md") {
-                      object { ... on Blob { text } }
-                    }
-                  }
                 }
               }
             }
@@ -454,63 +421,10 @@ def changes_requested_action(summary, now):
     return None
 
 
-def no_self_review_action(summary, now):
-    labels = label_names(summary)
-    # Drafts are left alone, since authors may still be cleaning them up.
-    if summary["isDraft"] or not (
-        NO_SELF_REVIEW_LABEL in labels and is_community_pull_request(labels)
-    ):
-        return None
-
-    pull_request = fetch_pull_request(summary["number"])
-    labeled_at = max(
-        (
-            datetime.fromisoformat(item["createdAt"])
-            for item in pull_request["timelineItems"]["nodes"]
-            if item["__typename"] == "LabeledEvent"
-            and item["label"]["name"].lower() == NO_SELF_REVIEW_LABEL
-        ),
-        # On a busy pull request the label event can be older than the
-        # fetched timeline, and zed-zippy adds the label right at opening.
-        default=datetime.fromisoformat(pull_request["createdAt"]),
-    )
-    # A draft labeled long ago gets the full 24 hours once it's ready.
-    started_at = max(
-        [labeled_at, *event_times(pull_request, "ReadyForReviewEvent")]
-    )
-    since = clock_start(pull_request, started_at)
-    if bot_commented_at(pull_request, NO_SELF_REVIEW_CLOSE_MARKER, since):
-        return "close", None
-
-    readme = pull_request["headCommit"]["nodes"][0]["commit"]["file"]
-    notice_present = (
-        readme is not None and SELF_REVIEW_MARKER in readme["object"]["text"]
-    )
-    pinged_at = bot_commented_at(
-        pull_request, NO_SELF_REVIEW_PING_MARKER, since
-    )
-    if pinged_at is None:
-        if notice_present and now - since >= NO_SELF_REVIEW_PING_AFTER:
-            return "ping", with_closing_date(
-                NO_SELF_REVIEW_PING_COMMENT,
-                NO_SELF_REVIEW_CLOSE_AFTER_PING,
-                now,
-            )
-        return None
-    if not closing_date_reached(
-        pinged_at, NO_SELF_REVIEW_CLOSE_AFTER_PING, now
-    ):
-        return None
-    if notice_present or author_commented_at(pull_request, pinged_at) is None:
-        return "close", NO_SELF_REVIEW_CLOSE_COMMENT
-    return None
-
-
 CLEANUPS = (
     ("CLA", cla_action),
     ("stale draft", draft_action),
     ("changes requested", changes_requested_action),
-    ("no self-review", no_self_review_action),
 )
 
 

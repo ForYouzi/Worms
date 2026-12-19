@@ -18,6 +18,8 @@ required-features = ["test-support"]
 path = "tests/integration/project_tests.rs"
 
 [features]
+# Re-enables AI features so upstream AI regression tests can run.
+upstream-ai-tests = ["language/upstream-ai-tests"]
 test-support = [
     "buffer_diff/test-support",
     "client/test-support",

@@ -10,6 +10,12 @@ repository = "https://github.com/zed-industries/zed"
 name = "Gleam LSP"
 language = "Gleam"
 
+[context_servers.optional-context]
+
+[slash_commands.optional-command]
+description = "Optional command for extension host tests"
+requires_argument = false
+
 [grammars.gleam]
 repository = "https://github.com/gleam-lang/tree-sitter-gleam"
 commit = "8432ffe32ccd360534837256747beb5b1c82fca1"

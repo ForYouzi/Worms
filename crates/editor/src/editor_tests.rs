@@ -1,8 +1,9 @@
 use super::*;
+#[cfg(feature = "upstream-ai-tests")]
+use crate::edit_prediction_tests::FakeEditPredictionDelegate;
 use crate::{
     JoinLines,
     code_context_menus::CodeContextMenu,
-    edit_prediction_tests::FakeEditPredictionDelegate,
     element::{StickyHeader, header_jump_data},
     linked_editing_ranges::LinkedEditingRanges,
     mouse_context_menu::MenuPosition,
@@ -15913,6 +15914,175 @@ async fn test_undo_format_scrolls_to_last_edit_pos(cx: &mut TestAppContext) {
     "});
 }
 
+#[cfg(not(feature = "upstream-ai-tests"))]
+#[gpui::test]
+async fn test_edit_prediction_actions_unavailable_when_legacy_settings_enable_ai(
+    cx: &mut TestAppContext,
+) {
+    init_test(cx, |settings| {
+        settings.defaults.show_edit_predictions = Some(true);
+    });
+    cx.update(|cx| {
+        SettingsStore::update_global(cx, |store, cx| {
+            store.update_user_settings(cx, |settings| {
+                settings.project.disable_ai = Some(false.into());
+            });
+        });
+    });
+
+    let mut cx = EditorTestContext::new(cx).await;
+    cx.set_state("let absolute_zero_celsius = ˇ;");
+
+    for action in [
+        &crate::AcceptEditPrediction as &dyn Action,
+        &crate::AcceptNextWordEditPrediction,
+        &crate::AcceptNextLineEditPrediction,
+        &crate::ShowEditPrediction,
+        &crate::ToggleEditPrediction,
+        &crate::SendReviewToAgent,
+    ] {
+        assert!(
+            !is_action_available(action, &mut cx),
+            "{} must be unavailable",
+            action.name()
+        );
+    }
+}
+
+#[cfg(not(feature = "upstream-ai-tests"))]
+#[derive(Default)]
+struct CountingEditPredictionDelegate {
+    refresh_count: usize,
+}
+
+#[cfg(not(feature = "upstream-ai-tests"))]
+impl edit_prediction_types::EditPredictionDelegate for CountingEditPredictionDelegate {
+    fn name() -> &'static str {
+        "counting-provider"
+    }
+
+    fn display_name() -> &'static str {
+        "Counting Provider"
+    }
+
+    fn show_predictions_in_menu() -> bool {
+        true
+    }
+
+    fn icons(&self, _cx: &App) -> edit_prediction_types::EditPredictionIconSet {
+        edit_prediction_types::EditPredictionIconSet::new(ui::IconName::ZedPredict)
+    }
+
+    fn is_enabled(
+        &self,
+        _buffer: &Entity<language::Buffer>,
+        _cursor_position: language::Anchor,
+        _cx: &App,
+    ) -> bool {
+        true
+    }
+
+    fn is_refreshing(&self, _cx: &App) -> bool {
+        false
+    }
+
+    fn refresh(
+        &mut self,
+        _buffer: Entity<language::Buffer>,
+        _cursor_position: language::Anchor,
+        _debounce_duration: Duration,
+        _trigger: EditPredictionRequestTrigger,
+        _cx: &mut Context<Self>,
+    ) {
+        self.refresh_count += 1;
+    }
+
+    fn accept(&mut self, _cx: &mut Context<Self>) {}
+
+    fn discard(
+        &mut self,
+        _reason: edit_prediction_types::EditPredictionDiscardReason,
+        _cx: &mut Context<Self>,
+    ) {
+    }
+
+    fn suggest(
+        &mut self,
+        _buffer: &Entity<language::Buffer>,
+        _cursor_position: language::Anchor,
+        _cx: &mut Context<Self>,
+    ) -> Option<edit_prediction_types::EditPrediction> {
+        None
+    }
+}
+
+#[cfg(not(feature = "upstream-ai-tests"))]
+#[gpui::test]
+async fn test_edit_prediction_provider_is_not_attached_when_ai_disabled(cx: &mut TestAppContext) {
+    init_test(cx, |settings| {
+        settings.defaults.show_edit_predictions = Some(true);
+    });
+    cx.update(|cx| {
+        SettingsStore::update_global(cx, |store, cx| {
+            store.update_user_settings(cx, |settings| {
+                settings.project.disable_ai = Some(false.into());
+            });
+        });
+    });
+
+    let mut cx = EditorTestContext::new(cx).await;
+    cx.set_state("let absolute_zero_celsius = ˇ;");
+    let provider = cx.new(|_| CountingEditPredictionDelegate::default());
+
+    cx.update_editor(|editor, window, cx| {
+        editor.set_edit_prediction_provider(
+            Some(provider.clone()),
+            EditPredictionRequestTrigger::EditorCreated,
+            window,
+            cx,
+        );
+        assert!(
+            editor.edit_prediction_provider().is_none(),
+            "no delegate may attach while AI is disabled"
+        );
+        assert!(
+            editor
+                .refresh_edit_prediction(
+                    false,
+                    true,
+                    EditPredictionRequestTrigger::Explicit,
+                    window,
+                    cx,
+                )
+                .is_none()
+        );
+        editor.handle_input("-273.15", window, cx);
+    });
+    cx.update(|_, cx| provider.update(cx, |_, cx| cx.notify()));
+    cx.run_until_parked();
+
+    cx.update_editor(|editor, _, _| {
+        assert!(editor.edit_prediction_provider().is_none());
+        assert!(!editor.has_active_edit_prediction());
+    });
+    cx.update(|_, cx| {
+        assert_eq!(
+            provider.read(cx).refresh_count,
+            0,
+            "no prediction requests may be sent while AI is disabled"
+        );
+    });
+}
+
+#[gpui::test]
+fn test_agent_review_toolbar_is_off_when_omitted(cx: &mut App) {
+    let store = SettingsStore::new(cx, &settings::default_settings());
+    let mut content = store.raw_default_settings().clone();
+    content.editor.toolbar.get_or_insert_default().agent_review = None;
+    assert!(!EditorSettings::from_settings(&content).toolbar.agent_review);
+}
+
+#[cfg(feature = "upstream-ai-tests")]
 #[gpui::test]
 async fn test_undo_edit_prediction_scrolls_to_edit_pos(cx: &mut TestAppContext) {
     init_test(cx, |_| {});
@@ -44217,6 +44387,19 @@ pub(crate) fn update_test_editor_settings(
     cx.update(|cx| {
         SettingsStore::update_global(cx, |store, cx| {
             store.update_user_settings(cx, |settings| f(&mut settings.editor));
+        })
+    })
+}
+
+/// Pins the upstream text sizes that viewport-sized test expectations were written against.
+pub(crate) fn use_upstream_text_sizes(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        SettingsStore::update_global(cx, |store, cx| {
+            store.update_user_settings(cx, |content| {
+                content.theme.ui_font_size = Some(settings::FontSize(16.0));
+                content.theme.buffer_font_size = Some(settings::FontSize(15.0));
+                content.theme.buffer_line_height = Some(settings::BufferLineHeight::Comfortable);
+            });
         })
     })
 }

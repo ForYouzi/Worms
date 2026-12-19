@@ -24680,20 +24680,36 @@ async fn test_read_only_files_with_lock_files(cx: &mut gpui::TestAppContext) {
     });
 }
 
+#[cfg(not(feature = "upstream-ai-tests"))]
 mod disable_ai_settings_tests {
     use gpui::TestAppContext;
     use project::*;
-    use settings::{Settings, SettingsStore};
+    use settings::{SaturatingBool, Settings, SettingsContent, SettingsStore};
+
+    #[test]
+    fn test_disable_ai_is_forced_for_omitted_and_legacy_settings() {
+        for disable_ai in [
+            None,
+            Some(SaturatingBool(false)),
+            Some(SaturatingBool(true)),
+        ] {
+            let mut content = SettingsContent::default();
+            content.project.disable_ai = disable_ai;
+            assert!(
+                DisableAiSettings::from_settings(&content).disable_ai,
+                "AI must stay disabled for disable_ai = {disable_ai:?}"
+            );
+        }
+    }
 
     #[gpui::test]
     async fn test_disable_ai_settings_security(cx: &mut TestAppContext) {
         cx.update(|cx| {
             settings::init(cx);
 
-            // Test 1: Default is false (AI enabled)
             assert!(
-                !DisableAiSettings::get_global(cx).disable_ai,
-                "Default should allow AI"
+                DisableAiSettings::get_global(cx).disable_ai,
+                "AI is disabled by default"
             );
         });
 
@@ -24738,10 +24754,9 @@ mod disable_ai_settings_tests {
         cx.update(|cx| {
             settings::init(cx);
 
-            // Default should allow AI
             assert!(
-                !DisableAiSettings::get_global(cx).disable_ai,
-                "Default should allow AI"
+                DisableAiSettings::get_global(cx).disable_ai,
+                "AI is disabled by default"
             );
         });
 
@@ -24781,7 +24796,7 @@ mod disable_ai_settings_tests {
             );
         });
 
-        // Test: Setting project-level to false should allow AI for that project
+        // Test: A legacy project-level false cannot enable AI
         cx.update_global::<SettingsStore, _>(|store, cx| {
             store
                 .set_local_settings(
@@ -24797,13 +24812,12 @@ mod disable_ai_settings_tests {
         cx.update(|cx| {
             let settings = DisableAiSettings::get(Some(settings_location), cx);
             assert!(
-                !settings.disable_ai,
-                "Project-level disable_ai=false should allow AI"
+                settings.disable_ai,
+                "Project-level disable_ai=false cannot enable AI"
             );
-            // Global should also be false now
             assert!(
-                !DisableAiSettings::get_global(cx).disable_ai,
-                "Global setting should be false when project-level is false"
+                DisableAiSettings::get_global(cx).disable_ai,
+                "Global setting stays disabled when project-level is false"
             );
         });
 

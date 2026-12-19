@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Compare two optimized macOS builds. Each input folder contains editor and cli."""
+import argparse
+import errno
+import gzip
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import shutil
+import statistics
+import subprocess
+import tarfile
+import tempfile
+import time
+
+
+def medians(result):
+    samples = result['samples']
+    if len(samples) != 5 or any(len(pair) != 2 for pair in samples):
+        raise ValueError('Expected five startup/RSS samples')
+    return tuple(statistics.median(values) for values in zip(*samples))
+
+
+def within_budget(before, after):
+    return (after['editor'] < before['editor'] and after['pair'] < before['pair']
+            and all(new <= old for old, new in zip(medians(before), medians(after))))
+
+
+def sample(binary, files, timeout=30):
+    with tempfile.TemporaryDirectory() as directory:
+        profile = Path(directory)
+        config = profile / 'config'
+        config.mkdir()
+        (config / 'settings.json').write_text(json.dumps({
+            'telemetry': {'metrics': False, 'diagnostics': False}, 'auto_update': False,
+            'auto_install_extensions': {}, 'enable_language_server': False,
+        }))
+        environment = dict(os.environ, HOME=directory, ZED_STATELESS='1', ZED_LOG='info')
+        # The editor writes the first-frame marker to stdout only for a terminal.
+        master, slave = pty.openpty()
+        with os.fdopen(master, 'rb', buffering=0) as reader, os.fdopen(slave, 'wb') as output:
+            started = time.monotonic()
+            process = subprocess.Popen([binary, '--user-data-dir', profile, *files],
+                                       stdout=output, stderr=output, env=environment)
+            try:
+                output.close()
+                buffer = b''
+                first_frame = None
+                while True:
+                    now = time.monotonic()
+                    if process.poll() is not None:
+                        raise RuntimeError(f'Editor exited with {process.returncode}')
+                    if first_frame is not None and now >= first_frame + 3:
+                        break
+                    if first_frame is None and now - started > timeout:
+                        raise RuntimeError('First frame timeout')
+                    if select.select([reader], [], [], 0.01)[0]:
+                        try:
+                            chunk = reader.read(16384)
+                        except OSError as error:
+                            if error.errno != errno.EIO:
+                                raise
+                            chunk = b''
+                        if not chunk:
+                            raise RuntimeError('Editor exited or closed its log stream')
+                        buffer = buffer[-128:] + chunk
+                        if first_frame is None and b'Rendered first frame' in buffer:
+                            first_frame = time.monotonic()
+                memory = int(subprocess.check_output(['ps', '-o', 'rss=', '-p', str(process.pid)]))
+                return round((first_frame - started) * 1000), round(memory / 1024, 1)
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+
+
+def sizes(source):
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        paths = [Path(shutil.copy2(source / name, root)) for name in ('editor', 'cli')]
+        subprocess.run(['strip', '-x', *paths], check=True)
+        archive = root / 'pair.tar.gz'
+        with archive.open('wb') as file, gzip.GzipFile(filename='', mode='wb', fileobj=file, mtime=0) as stream:
+            with tarfile.open(mode='w|', fileobj=stream, format=tarfile.USTAR_FORMAT) as bundle:
+                for path in paths:
+                    entry = tarfile.TarInfo(path.name)
+                    entry.mode = 0o755
+                    entry.size = path.stat().st_size
+                    with path.open('rb') as binary:
+                        bundle.addfile(entry, binary)
+        return dict(editor=paths[0].stat().st_size, pair=archive.stat().st_size, samples=[])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--base', type=Path, required=True)
+    parser.add_argument('--candidate', type=Path, required=True)
+    args = parser.parse_args()
+    builds = [args.base.resolve(strict=True), args.candidate.resolve(strict=True)]
+    results = [sizes(build) for build in builds]
+    with tempfile.TemporaryDirectory() as directory:
+        files = [Path(directory) / f'Chapter {index + 1:02}.txt' for index in range(12)]
+        for path in files:
+            path.write_text('An editor for everyday work.\n' * 1000)
+        for iteration in range(6):
+            for index in ((0, 1) if iteration % 2 == 0 else (1, 0)):
+                pair = sample(builds[index] / 'editor', files)
+                if iteration:
+                    results[index]['samples'].append(pair)
+    for result in results:
+        result['median_ms_mib'] = medians(result)
+    print(json.dumps(dict(base=results[0], candidate=results[1]), indent=2))
+    if not within_budget(*results):
+        raise SystemExit('Size, startup or memory budget not met')
+
+
+if __name__ == '__main__':
+    main()

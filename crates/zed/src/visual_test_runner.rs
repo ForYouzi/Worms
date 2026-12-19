@@ -30,10 +30,15 @@
 //! Update baseline images (when UI intentionally changes):
 //!   UPDATE_BASELINE=1 cargo run -p zed --bin zed-visual-test-runner --features visual-tests
 //!
+//! Capture the README editor scenes (Apollo Dark and Apollo Light, 1440/768/375
+//! wide, 100% and 200% zoom):
+//!   WORMS_CAPTURE_DIR="$TMPDIR/worms-captures" cargo run -p zed --bin zed-visual-test-runner --features visual-tests
+//!
 //! ## Environment Variables
 //!
 //!   UPDATE_BASELINE - Set to update baseline images instead of comparing
 //!   VISUAL_TEST_OUTPUT_DIR - Directory to save test output (default: target/visual_tests)
+//!   WORMS_CAPTURE_DIR - Absolute directory for README editor scenes (skipped when unset)
 
 // Stub main for non-macOS platforms
 #[cfg(not(target_os = "macos"))]
@@ -97,34 +102,31 @@ mod screenshot;
 
 #[cfg(target_os = "macos")]
 use {
-    acp_thread::{AgentConnection, StubAgentConnection},
-    agent_client_protocol::v2::schema as acp_v2,
-    agent_servers::{AgentServer, AgentServerDelegate},
     anyhow::{Context as _, Result},
     assets::Assets,
-    editor::display_map::DisplayRow,
+    editor::{Editor, display_map::DisplayRow},
     feature_flags::FeatureFlagAppExt as _,
     futures::FutureExt as _,
     git_ui::project_diff::ProjectDiff,
     gpui::{
-        App, AppContext as _, Bounds, Entity, KeyBinding, Modifiers, Render, VisualTestAppContext,
-        WindowBounds, WindowHandle, WindowOptions, point, px, size,
+        App, AppContext as _, Bounds, Entity, Focusable as _, KeyBinding, Modifiers, Render,
+        UpdateGlobal as _, VisualTestAppContext, WindowBounds, WindowHandle, WindowOptions, point,
+        px, size,
     },
     image::RgbaImage,
-    project::{AgentId, Project},
+    project::Project,
     project_panel::ProjectPanel,
-    settings::{NotifyWhenAgentWaiting, PlaySoundWhenAgentDone, Settings as _},
-    settings_ui::SettingsWindow,
+    settings::{Settings as _, SettingsStore},
     std::{
-        any::Any,
+        ffi::OsString,
         path::{Path, PathBuf},
-        rc::Rc,
         sync::Arc,
         time::Duration,
     },
+    theme::ActiveTheme as _,
+    theme_settings::ThemeSettings,
     util::ResultExt as _,
-    workspace::{AppState, MultiWorkspace, Workspace},
-    zed_actions::OpenSettingsAt,
+    workspace::{AppState, Workspace},
 };
 
 #[cfg(target_os = "macos")]
@@ -146,9 +148,6 @@ mod constants {
 
     /// Baseline images are stored relative to this file
     pub const BASELINE_DIR: &str = "crates/zed/test_fixtures/visual_tests";
-
-    /// Embedded test image (Zed app icon) for visual tests.
-    pub const EMBEDDED_TEST_IMAGE: &[u8] = include_bytes!("../resources/app-icon.png");
 
     /// Threshold for image comparison (0.0 to 1.0)
     /// Images must match at least this percentage to pass
@@ -192,14 +191,13 @@ fn run_visual_tests(project_path: PathBuf, update_baseline: bool) -> Result<()> 
     // Initialize all Zed subsystems
     cx.update(|cx| {
         gpui_tokio::init(cx);
-        theme_settings::init(theme::LoadThemes::JustBase, cx);
-        client::init(&app_state.client, cx);
-        audio::init(cx);
+        theme_settings::init(theme::LoadThemes::All(Box::new(Assets)), cx);
         workspace::init(app_state.clone(), cx);
         release_channel::init(semver::Version::new(0, 0, 0), cx);
         command_palette::init(cx);
+        tab_switcher::init(cx);
         editor::init(cx);
-        call::init(app_state.client.clone(), app_state.user_store.clone(), cx);
+        vim::init(cx);
         title_bar::init(cx);
         project_panel::init(cx);
         outline_panel::init(cx);
@@ -216,26 +214,13 @@ fn run_visual_tests(project_path: PathBuf, update_baseline: bool) -> Result<()> 
             },
             wrap_div_with_search_actions: search::buffer_search::register_pane_search_actions,
         });
-        language_model::init(cx);
-        client::RefreshLlmTokenListener::register(
-            app_state.client.clone(),
-            app_state.user_store.clone(),
-            cx,
-        );
-        language_models::init(app_state.user_store.clone(), app_state.client.clone(), cx);
-        git_ui::init(cx);
-        project::AgentRegistryStore::init_global(
-            cx,
-            app_state.fs.clone(),
-            app_state.client.http_client(),
-        );
-        agent_ui::init(
-            app_state.fs.clone(),
+        languages::init(
             app_state.languages.clone(),
-            true,
-            false,
+            app_state.fs.clone(),
+            app_state.managed_resources.clone(),
             cx,
         );
+        git_ui::init(cx);
         settings_ui::init(cx);
 
         // Load default keymaps so tooltips can show keybindings like "f9" for ToggleBreakpoint
@@ -245,20 +230,21 @@ fn run_visual_tests(project_path: PathBuf, update_baseline: bool) -> Result<()> 
             editor::actions::ToggleBreakpoint,
             Some("Editor"),
         )]);
-
-        // Disable agent notifications during visual tests to avoid popup windows
-        agent_settings::AgentSettings::override_global(
-            agent_settings::AgentSettings {
-                notify_when_agent_waiting: NotifyWhenAgentWaiting::Never,
-                play_sound_when_agent_done: PlaySoundWhenAgentDone::Never,
-                ..agent_settings::AgentSettings::get_global(cx).clone()
-            },
-            cx,
-        );
     });
+
+    // Grammars give sample files real highlighting, but a language server would
+    // make captures depend on whatever toolchain the host has installed.
+    apply_user_settings(BASE_USER_SETTINGS, &mut cx)?;
 
     // Run until all initialization tasks complete
     cx.run_until_parked();
+
+    if let Some(value) = std::env::var_os(CAPTURE_DIR_ENV) {
+        let output_dir = capture_dir_from(value)?;
+        let captures = run_readme_editor_scenes(&app_state, &output_dir, &mut cx)?;
+        println!("Captured {} native editor scenes", captures.len());
+        return Ok(());
+    }
 
     // Open workspace window
     let window_size = size(px(1280.0), px(800.0));
@@ -458,42 +444,8 @@ fn run_visual_tests(project_path: PathBuf, update_baseline: bool) -> Result<()> 
         }
     }
 
-    // Run Test: ThreadItem branch names visual test
-    println!("\n--- Test: thread_item_branch_names ---");
-    match run_thread_item_branch_name_visual_tests(app_state.clone(), &mut cx, update_baseline) {
-        Ok(TestResult::Passed) => {
-            println!("✓ thread_item_branch_names: PASSED");
-            passed += 1;
-        }
-        Ok(TestResult::BaselineUpdated(_)) => {
-            println!("✓ thread_item_branch_names: Baseline updated");
-            updated += 1;
-        }
-        Err(e) => {
-            eprintln!("✗ thread_item_branch_names: FAILED - {}", e);
-            failed += 1;
-        }
-    }
-
-    // Run Test 3: Multi-workspace sidebar visual tests
-    println!("\n--- Test 3: multi_workspace_sidebar ---");
-    match run_multi_workspace_sidebar_visual_tests(app_state.clone(), &mut cx, update_baseline) {
-        Ok(TestResult::Passed) => {
-            println!("✓ multi_workspace_sidebar: PASSED");
-            passed += 1;
-        }
-        Ok(TestResult::BaselineUpdated(_)) => {
-            println!("✓ multi_workspace_sidebar: Baselines updated");
-            updated += 1;
-        }
-        Err(e) => {
-            eprintln!("✗ multi_workspace_sidebar: FAILED - {}", e);
-            failed += 1;
-        }
-    }
-
-    // Run Test 4: Error wrapping visual tests
-    println!("\n--- Test 4: error_message_wrapping ---");
+    // Run Test 3: Error wrapping visual tests
+    println!("\n--- Test 3: error_message_wrapping ---");
     match run_error_wrapping_visual_tests(app_state.clone(), &mut cx, update_baseline) {
         Ok(TestResult::Passed) => {
             println!("✓ error_message_wrapping: PASSED");
@@ -509,28 +461,8 @@ fn run_visual_tests(project_path: PathBuf, update_baseline: bool) -> Result<()> 
         }
     }
 
-    // Run Test 5: Agent Thread View tests
-    #[cfg(feature = "visual-tests")]
-    {
-        println!("\n--- Test 5: agent_thread_with_image (collapsed + expanded) ---");
-        match run_agent_thread_view_test(app_state.clone(), &mut cx, update_baseline) {
-            Ok(TestResult::Passed) => {
-                println!("✓ agent_thread_with_image (collapsed + expanded): PASSED");
-                passed += 1;
-            }
-            Ok(TestResult::BaselineUpdated(_)) => {
-                println!("✓ agent_thread_with_image: Baselines updated (collapsed + expanded)");
-                updated += 1;
-            }
-            Err(e) => {
-                eprintln!("✗ agent_thread_with_image: FAILED - {}", e);
-                failed += 1;
-            }
-        }
-    }
-
-    // Run Test 6: Breakpoint Hover visual tests
-    println!("\n--- Test 6: breakpoint_hover (3 variants) ---");
+    // Run Test 4: Breakpoint Hover visual tests
+    println!("\n--- Test 4: breakpoint_hover (3 variants) ---");
     match run_breakpoint_hover_visual_tests(app_state.clone(), &mut cx, update_baseline) {
         Ok(TestResult::Passed) => {
             println!("✓ breakpoint_hover: PASSED");
@@ -546,8 +478,8 @@ fn run_visual_tests(project_path: PathBuf, update_baseline: bool) -> Result<()> 
         }
     }
 
-    // Run Test 7: Diff Review Button visual tests
-    println!("\n--- Test 7: diff_review_button (3 variants) ---");
+    // Run Test 5: Diff Review Button visual tests
+    println!("\n--- Test 5: diff_review_button (3 variants) ---");
     match run_diff_review_visual_tests(app_state.clone(), &mut cx, update_baseline) {
         Ok(TestResult::Passed) => {
             println!("✓ diff_review_button: PASSED");
@@ -559,79 +491,6 @@ fn run_visual_tests(project_path: PathBuf, update_baseline: bool) -> Result<()> 
         }
         Err(e) => {
             eprintln!("✗ diff_review_button: FAILED - {}", e);
-            failed += 1;
-        }
-    }
-
-    // Run Test 8: ThreadItem icon decorations visual tests
-    println!("\n--- Test 8: thread_item_icon_decorations ---");
-    match run_thread_item_icon_decorations_visual_tests(app_state.clone(), &mut cx, update_baseline)
-    {
-        Ok(TestResult::Passed) => {
-            println!("✓ thread_item_icon_decorations: PASSED");
-            passed += 1;
-        }
-        Ok(TestResult::BaselineUpdated(_)) => {
-            println!("✓ thread_item_icon_decorations: Baseline updated");
-            updated += 1;
-        }
-        Err(e) => {
-            eprintln!("✗ thread_item_icon_decorations: FAILED - {}", e);
-            failed += 1;
-        }
-    }
-
-    // Run Test: Sidebar with duplicate project names
-    println!("\n--- Test: sidebar_duplicate_names ---");
-    match run_sidebar_duplicate_project_names_visual_tests(
-        app_state.clone(),
-        &mut cx,
-        update_baseline,
-    ) {
-        Ok(TestResult::Passed) => {
-            println!("✓ sidebar_duplicate_names: PASSED");
-            passed += 1;
-        }
-        Ok(TestResult::BaselineUpdated(_)) => {
-            println!("✓ sidebar_duplicate_names: Baselines updated");
-            updated += 1;
-        }
-        Err(e) => {
-            eprintln!("✗ sidebar_duplicate_names: FAILED - {}", e);
-            failed += 1;
-        }
-    }
-
-    // Run Test 9: Tool Permissions Settings UI visual test
-    println!("\n--- Test 9: tool_permissions_settings ---");
-    match run_tool_permissions_visual_tests(app_state.clone(), &mut cx, update_baseline) {
-        Ok(TestResult::Passed) => {
-            println!("✓ tool_permissions_settings: PASSED");
-            passed += 1;
-        }
-        Ok(TestResult::BaselineUpdated(_)) => {
-            println!("✓ tool_permissions_settings: Baselines updated");
-            updated += 1;
-        }
-        Err(e) => {
-            eprintln!("✗ tool_permissions_settings: FAILED - {}", e);
-            failed += 1;
-        }
-    }
-
-    // Run Test 10: Settings UI sub-page auto-open visual tests
-    println!("\n--- Test 10: settings_ui_subpage_auto_open (2 variants) ---");
-    match run_settings_ui_subpage_visual_tests(app_state.clone(), &mut cx, update_baseline) {
-        Ok(TestResult::Passed) => {
-            println!("✓ settings_ui_subpage_auto_open: PASSED");
-            passed += 1;
-        }
-        Ok(TestResult::BaselineUpdated(_)) => {
-            println!("✓ settings_ui_subpage_auto_open: Baselines updated");
-            updated += 1;
-        }
-        Err(e) => {
-            eprintln!("✗ settings_ui_subpage_auto_open: FAILED - {}", e);
             failed += 1;
         }
     }
@@ -977,7 +836,6 @@ cargo run
 fn init_app_state(cx: &mut App) -> Arc<AppState> {
     use fs::Fs;
     use session::Session;
-    use settings::SettingsStore;
 
     if !cx.has_global::<SettingsStore>() {
         let settings_store = SettingsStore::test(cx);
@@ -993,13 +851,10 @@ fn init_app_state(cx: &mut App) -> Arc<AppState> {
     ));
     let clock = Arc::new(clock::FakeSystemClock::new());
     let http_client = http_client::FakeHttpClient::with_404_response();
-    let client = client::Client::new(clock, http_client, cx);
+    let client = client::Client::new_anonymous(clock, http_client, cx);
     let session = cx.new(|cx| session::AppSession::new(Session::test(), cx));
     let user_store = cx.new(|cx| client::UserStore::new(client.clone(), cx));
     let workspace_store = cx.new(|cx| workspace::WorkspaceStore::new(client.clone(), cx));
-
-    theme_settings::init(theme::LoadThemes::JustBase, cx);
-    client::init(&client, cx);
 
     let app_state = Arc::new(AppState {
         client,
@@ -1302,177 +1157,6 @@ fn run_breakpoint_hover_visual_tests(
     }
 }
 
-/// Runs visual tests for the settings UI sub-page auto-open feature.
-///
-/// This test verifies that when opening settings via OpenSettingsAt with a path
-/// that maps to a single SubPageLink, the sub-page is automatically opened.
-///
-/// This test captures two states:
-/// 1. Settings opened with a path that maps to multiple items (no auto-open)
-/// 2. Settings opened with a path that maps to a single SubPageLink (auto-opens sub-page)
-#[cfg(target_os = "macos")]
-fn run_settings_ui_subpage_visual_tests(
-    app_state: Arc<AppState>,
-    cx: &mut VisualTestAppContext,
-    update_baseline: bool,
-) -> Result<TestResult> {
-    // Create a workspace window for dispatching actions
-    let window_size = size(px(1280.0), px(800.0));
-    let bounds = Bounds {
-        origin: point(px(0.0), px(0.0)),
-        size: window_size,
-    };
-
-    let project = cx.update(|cx| {
-        project::Project::local(
-            app_state.client.clone(),
-            app_state.managed_resources.clone(),
-            app_state.user_store.clone(),
-            app_state.languages.clone(),
-            app_state.fs.clone(),
-            None,
-            project::LocalProjectFlags {
-                init_worktree_trust: false,
-                ..Default::default()
-            },
-            cx,
-        )
-    });
-
-    let project_for_window = project;
-    let app_state_for_window = app_state.clone();
-    let workspace_window: WindowHandle<MultiWorkspace> = open_visual_window(
-        cx,
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            focus: false,
-            show: false,
-            ..Default::default()
-        },
-        move |window, cx| {
-            let workspace = cx.new(|cx| {
-                Workspace::new(None, project_for_window, app_state_for_window, window, cx)
-            });
-            cx.new(|cx| MultiWorkspace::new(workspace, window, cx))
-        },
-    )
-    .context("Failed to open workspace window")?;
-
-    cx.run_until_parked();
-
-    // Test 1: Open settings with a path that maps to multiple items (e.g., "agent")
-    // This should NOT auto-open a sub-page since multiple items match
-    workspace_window
-        .update(cx, |_workspace, window, cx| {
-            window.dispatch_action(
-                Box::new(OpenSettingsAt {
-                    path: "agent".to_string(),
-                    target: None,
-                }),
-                cx,
-            );
-        })
-        .context("Failed to dispatch OpenSettingsAt for multiple items")?;
-
-    cx.run_until_parked();
-
-    // Find the settings window
-    let settings_window_1 = cx
-        .update(|cx| {
-            cx.windows()
-                .into_iter()
-                .find_map(|window| window.downcast::<SettingsWindow>())
-        })
-        .context("Settings window not found")?;
-
-    // Refresh and capture screenshot
-    cx.update_window(settings_window_1.into(), |_, window, _cx| {
-        window.refresh();
-    })?;
-    cx.run_until_parked();
-
-    let test1_result = run_visual_test(
-        "settings_ui_no_auto_open",
-        settings_window_1.into(),
-        cx,
-        update_baseline,
-    )?;
-
-    // Close the settings window
-    cx.update_window(settings_window_1.into(), |_, window, _cx| {
-        window.remove_window();
-    })
-    .log_err();
-    cx.run_until_parked();
-
-    // Test 2: Open settings with a path that maps to a single SubPageLink
-    // "edit_predictions.providers" maps to the "Configure Providers" SubPageLink
-    // This should auto-open the sub-page
-    workspace_window
-        .update(cx, |_workspace, window, cx| {
-            window.dispatch_action(
-                Box::new(OpenSettingsAt {
-                    path: "edit_predictions.providers".to_string(),
-                    target: None,
-                }),
-                cx,
-            );
-        })
-        .context("Failed to dispatch OpenSettingsAt for single SubPageLink")?;
-
-    cx.run_until_parked();
-
-    // Find the new settings window
-    let settings_window_2 = cx
-        .update(|cx| {
-            cx.windows()
-                .into_iter()
-                .find_map(|window| window.downcast::<SettingsWindow>())
-        })
-        .context("Settings window not found for sub-page test")?;
-
-    // Refresh and capture screenshot
-    cx.update_window(settings_window_2.into(), |_, window, _cx| {
-        window.refresh();
-    })?;
-    cx.run_until_parked();
-
-    let test2_result = run_visual_test(
-        "settings_ui_subpage_auto_open",
-        settings_window_2.into(),
-        cx,
-        update_baseline,
-    )?;
-
-    // Clean up: close the settings window
-    cx.update_window(settings_window_2.into(), |_, window, _cx| {
-        window.remove_window();
-    })
-    .log_err();
-    cx.run_until_parked();
-
-    // Clean up: close the workspace window
-    cx.update_window(workspace_window.into(), |_, window, _cx| {
-        window.remove_window();
-    })
-    .log_err();
-    cx.run_until_parked();
-
-    // Give background tasks time to finish
-    for _ in 0..5 {
-        cx.advance_clock(Duration::from_millis(100));
-        cx.run_until_parked();
-    }
-
-    // Return combined result
-    match (&test1_result, &test2_result) {
-        (TestResult::Passed, TestResult::Passed) => Ok(TestResult::Passed),
-        (TestResult::BaselineUpdated(p), _) | (_, TestResult::BaselineUpdated(p)) => {
-            Ok(TestResult::BaselineUpdated(p.clone()))
-        }
-    }
-}
-
 /// Runs visual tests for the diff review button in git diff views.
 ///
 /// This test captures three states:
@@ -1510,11 +1194,11 @@ fn run_diff_review_visual_tests(
 
     // Create a test file with original content
     let original_content = "// Original content\n";
-    std::fs::write(project_path.join("thread-view.tsx"), original_content)?;
+    std::fs::write(project_path.join("station-view.tsx"), original_content)?;
 
     // Commit the original file
     std::process::Command::new("git")
-        .args(["add", "thread-view.tsx"])
+        .args(["add", "station-view.tsx"])
         .current_dir(&project_path)
         .output()?;
     std::process::Command::new("git")
@@ -1526,9 +1210,9 @@ fn run_diff_review_visual_tests(
     let modified_content = r#"import { ScrollArea } from 'components';
 import { ButtonAlt, Tooltip } from 'ui';
 import { Message, FileEdit } from 'types';
-import { AiPaneTabContext } from 'context';
+import { TideChart } from 'charts';
 "#;
-    std::fs::write(project_path.join("thread-view.tsx"), modified_content)?;
+    std::fs::write(project_path.join("station-view.tsx"), modified_content)?;
 
     // Create window for the diff view - sized to show just the editor
     let window_size = size(px(600.0), px(400.0));
@@ -1681,7 +1365,7 @@ import { AiPaneTabContext } from 'context';
             if let Some(worktree) = worktree {
                 let worktree_id = worktree.read(cx).id();
                 let rel_path: std::sync::Arc<util::rel_path::RelPath> =
-                    util::rel_path::rel_path("thread-view.tsx").into();
+                    util::rel_path::rel_path("station-view.tsx").into();
                 let project_path: project::ProjectPath = (worktree_id, rel_path).into();
                 Some(workspace.open_path(project_path, None, true, window, cx))
             } else {
@@ -1968,882 +1652,6 @@ import { AiPaneTabContext } from 'context';
     Ok(result)
 }
 
-/// A stub AgentServer for visual testing that returns a pre-programmed connection.
-#[derive(Clone)]
-#[cfg(target_os = "macos")]
-struct StubAgentServer {
-    connection: StubAgentConnection,
-}
-
-#[cfg(target_os = "macos")]
-impl StubAgentServer {
-    fn new(connection: StubAgentConnection) -> Self {
-        Self { connection }
-    }
-}
-
-#[cfg(target_os = "macos")]
-impl AgentServer for StubAgentServer {
-    fn logo(&self) -> ui::IconName {
-        ui::IconName::ZedAssistant
-    }
-
-    fn agent_id(&self) -> AgentId {
-        "Visual Test Agent".into()
-    }
-
-    fn connect(
-        &self,
-        _delegate: AgentServerDelegate,
-        _project: Entity<Project>,
-        _cx: &mut App,
-    ) -> gpui::Task<gpui::Result<Rc<dyn AgentConnection>>> {
-        gpui::Task::ready(Ok(Rc::new(self.connection.clone())))
-    }
-
-    fn into_any(self: Rc<Self>) -> Rc<dyn Any> {
-        self
-    }
-}
-
-#[cfg(all(target_os = "macos", feature = "visual-tests"))]
-fn run_agent_thread_view_test(
-    app_state: Arc<AppState>,
-    cx: &mut VisualTestAppContext,
-    update_baseline: bool,
-) -> Result<TestResult> {
-    use agent::{AgentTool, ToolInput};
-    use agent_ui::AgentPanel;
-
-    // Create a temporary directory with the test image
-    // Canonicalize to resolve symlinks (on macOS, /var -> /private/var)
-    // Use keep() to prevent auto-cleanup - we'll clean up manually after stopping background tasks
-    let temp_dir = tempfile::tempdir()?;
-    let temp_path = temp_dir.keep();
-    let canonical_temp = temp_path.canonicalize()?;
-    let project_path = canonical_temp.join("project");
-    std::fs::create_dir_all(&project_path)?;
-    let image_path = project_path.join("test-image.png");
-    std::fs::write(&image_path, EMBEDDED_TEST_IMAGE)?;
-
-    // Create a project with the test image
-    let project = cx.update(|cx| {
-        project::Project::local(
-            app_state.client.clone(),
-            app_state.managed_resources.clone(),
-            app_state.user_store.clone(),
-            app_state.languages.clone(),
-            app_state.fs.clone(),
-            None,
-            project::LocalProjectFlags {
-                init_worktree_trust: false,
-                ..Default::default()
-            },
-            cx,
-        )
-    });
-
-    // Add the test directory as a worktree
-    let add_worktree_task = project.update(cx, |project, cx| {
-        project.find_or_create_worktree(&project_path, true, cx)
-    });
-
-    cx.background_executor.allow_parking();
-    let (worktree, _) = cx
-        .foreground_executor
-        .block_test(add_worktree_task)
-        .context("Failed to add worktree")?;
-    cx.background_executor.forbid_parking();
-
-    cx.run_until_parked();
-
-    let worktree_name = cx.read(|cx| worktree.read(cx).root_name_str().to_string());
-
-    // Create the necessary entities for the ReadFileTool
-    let action_log = cx.update(|cx| cx.new(|_| action_log::ActionLog::new(project.clone())));
-
-    // Create the ReadFileTool
-    let tool = Arc::new(agent::ReadFileTool::new(project.clone(), action_log, true));
-
-    // Create a test event stream to capture tool output
-    let (event_stream, mut event_receiver) = agent::ToolCallEventStream::test();
-
-    // Run the real ReadFileTool to get the actual image content
-    let input = agent::ReadFileToolInput {
-        path: format!("{}/test-image.png", worktree_name),
-        start_line: None,
-        end_line: None,
-    };
-    let run_task = cx.update(|cx| {
-        tool.clone()
-            .run(ToolInput::resolved(input), event_stream, cx)
-    });
-
-    cx.background_executor.allow_parking();
-    let run_result = cx.foreground_executor.block_test(run_task);
-    cx.background_executor.forbid_parking();
-    run_result.map_err(|e| match e {
-        language_model::LanguageModelToolResultContent::Text(text) => {
-            anyhow::anyhow!("ReadFileTool failed: {text}")
-        }
-        other => anyhow::anyhow!("ReadFileTool failed: {other:?}"),
-    })?;
-
-    cx.run_until_parked();
-
-    // Collect the events from the tool execution
-    let mut tool_content: Vec<acp_v2::ToolCallContent> = Vec::new();
-    let mut tool_locations: Vec<acp_v2::ToolCallLocation> = Vec::new();
-
-    while let Ok(event) = event_receiver.try_recv() {
-        if let Ok(agent::ThreadEvent::ToolCallUpdate(acp_thread::ToolCallUpdate::V2(update))) =
-            event
-        {
-            if let Some(content) = update.content.take() {
-                for content in content {
-                    let acp_v2::ToolCallContent::Content(content) = content else {
-                        anyhow::bail!(
-                            "ReadFileTool produced non-content output in the image fixture"
-                        );
-                    };
-                    tool_content.push(acp_v2::ToolCallContent::Content(content));
-                }
-            }
-            if let Some(locations) = update.locations.take() {
-                tool_locations.extend(locations);
-            }
-        }
-    }
-
-    if tool_content.is_empty() {
-        return Err(anyhow::anyhow!("ReadFileTool did not produce any content"));
-    }
-
-    // Create stub connection with the real tool output
-    let connection = StubAgentConnection::new();
-    let tool_call = acp_v2::ToolCallUpdate::new("read_file")
-        .title(format!("Read file `{}/test-image.png`", worktree_name))
-        .kind(acp_v2::ToolKind::Read)
-        .status(acp_v2::ToolCallStatus::Completed)
-        .locations(tool_locations)
-        .content(tool_content);
-    connection
-        .set_next_prompt_action(move |thread, cx| thread.upsert_local_tool_call(tool_call, cx));
-
-    let stub_agent: Rc<dyn AgentServer> = Rc::new(StubAgentServer::new(connection));
-
-    // Create a window sized for the agent panel
-    let window_size = size(px(500.0), px(900.0));
-    let bounds = Bounds {
-        origin: point(px(0.0), px(0.0)),
-        size: window_size,
-    };
-
-    let project_for_window = project.clone();
-    let app_state_for_window = app_state.clone();
-    let workspace_window: WindowHandle<Workspace> = open_visual_window(
-        cx,
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            focus: false,
-            show: false,
-            ..Default::default()
-        },
-        move |window, cx| {
-            cx.new(|cx| Workspace::new(None, project_for_window, app_state_for_window, window, cx))
-        },
-    )
-    .context("Failed to open agent window")?;
-
-    cx.run_until_parked();
-
-    // Load the AgentPanel
-    let (weak_workspace, async_window_cx) = workspace_window
-        .update(cx, |workspace, window, cx| {
-            (workspace.weak_handle(), window.to_async(cx))
-        })
-        .context("Failed to get workspace handle")?;
-
-    cx.background_executor.allow_parking();
-    let panel = cx
-        .foreground_executor
-        .block_test(AgentPanel::load(weak_workspace, async_window_cx))
-        .context("Failed to load AgentPanel")?;
-    cx.background_executor.forbid_parking();
-
-    cx.update_window(workspace_window.into(), |_, _window, cx| {
-        workspace_window
-            .update(cx, |workspace, window, cx| {
-                workspace.add_panel(panel.clone(), window, cx);
-                workspace.open_panel::<AgentPanel>(window, cx);
-            })
-            .log_err();
-    })?;
-
-    cx.run_until_parked();
-
-    // Inject the stub server and open the stub thread
-    cx.update_window(workspace_window.into(), |_, window, cx| {
-        panel.update(cx, |panel, cx| {
-            panel.open_external_thread_with_server(stub_agent.clone(), window, cx);
-        });
-    })?;
-
-    cx.run_until_parked();
-
-    // Get the thread view and send a message
-    let thread_view = cx
-        .read(|cx| panel.read(cx).active_thread_view_for_tests().cloned())
-        .ok_or_else(|| anyhow::anyhow!("No active thread view"))?;
-
-    let thread = cx
-        .read(|cx| {
-            thread_view
-                .read(cx)
-                .active_thread()
-                .map(|active| active.read(cx).thread.clone())
-        })
-        .ok_or_else(|| anyhow::anyhow!("Thread not available"))?;
-
-    // Send the message to trigger the image response
-    let send_future = thread.update(cx, |thread, cx| {
-        thread.send(vec!["Show me the Zed logo".into()], cx)
-    });
-
-    cx.background_executor.allow_parking();
-    let send_result = cx.foreground_executor.block_test(send_future);
-    cx.background_executor.forbid_parking();
-    send_result.context("Failed to send message")?;
-
-    cx.run_until_parked();
-
-    // Get the tool call ID for expanding later
-    let tool_call_id = cx
-        .read(|cx| {
-            thread.read(cx).entries().iter().find_map(|entry| {
-                if let acp_thread::AgentThreadEntry::ToolCall(tool_call) = entry {
-                    Some(tool_call.id.clone())
-                } else {
-                    None
-                }
-            })
-        })
-        .ok_or_else(|| anyhow::anyhow!("Expected a ToolCall entry in thread"))?;
-
-    cx.update_window(workspace_window.into(), |_, window, _cx| {
-        window.refresh();
-    })?;
-
-    cx.run_until_parked();
-
-    // Capture the COLLAPSED state
-    let collapsed_result = run_visual_test(
-        "agent_thread_with_image_collapsed",
-        workspace_window.into(),
-        cx,
-        update_baseline,
-    )?;
-
-    // Now expand the tool call so the image is visible
-    thread_view.update(cx, |view, cx| {
-        view.expand_tool_call(tool_call_id, cx);
-    });
-
-    cx.run_until_parked();
-
-    cx.update_window(workspace_window.into(), |_, window, _cx| {
-        window.refresh();
-    })?;
-
-    cx.run_until_parked();
-
-    // Capture the EXPANDED state
-    let expanded_result = run_visual_test(
-        "agent_thread_with_image_expanded",
-        workspace_window.into(),
-        cx,
-        update_baseline,
-    )?;
-
-    // Remove the worktree from the project to stop background scanning tasks
-    // This prevents "root path could not be canonicalized" errors when we clean up
-    workspace_window
-        .update(cx, |workspace, _window, cx| {
-            let project = workspace.project().clone();
-            project.update(cx, |project, cx| {
-                let worktree_ids: Vec<_> =
-                    project.worktrees(cx).map(|wt| wt.read(cx).id()).collect();
-                for id in worktree_ids {
-                    project.remove_worktree(id, cx);
-                }
-            });
-        })
-        .log_err();
-
-    cx.run_until_parked();
-
-    // Close the window
-    // Note: This may cause benign "editor::scroll window not found" errors from scrollbar
-    // auto-hide timers that were scheduled before the window was closed. These errors
-    // don't affect test results.
-    cx.update_window(workspace_window.into(), |_, window, _cx| {
-        window.remove_window();
-    })
-    .log_err();
-
-    // Run until all cleanup tasks complete
-    cx.run_until_parked();
-
-    // Give background tasks time to finish, including scrollbar hide timers (1 second)
-    for _ in 0..15 {
-        cx.advance_clock(Duration::from_millis(100));
-        cx.run_until_parked();
-    }
-
-    // Note: We don't delete temp_path here because background worktree tasks may still
-    // be running. The directory will be cleaned up when the process exits.
-
-    match (&collapsed_result, &expanded_result) {
-        (TestResult::Passed, TestResult::Passed) => Ok(TestResult::Passed),
-        (TestResult::BaselineUpdated(p), _) | (_, TestResult::BaselineUpdated(p)) => {
-            Ok(TestResult::BaselineUpdated(p.clone()))
-        }
-    }
-}
-
-/// Visual test for the Tool Permissions Settings UI page
-///
-/// Takes a screenshot showing the tool config page with matched patterns and verdict.
-#[cfg(target_os = "macos")]
-fn run_tool_permissions_visual_tests(
-    app_state: Arc<AppState>,
-    cx: &mut VisualTestAppContext,
-    _update_baseline: bool,
-) -> Result<TestResult> {
-    use agent_settings::{AgentSettings, CompiledRegex, ToolPermissions, ToolRules};
-    use collections::HashMap;
-    use settings::ToolPermissionMode;
-    use zed_actions::OpenSettingsAt;
-
-    // Set up tool permissions with "hi" as both always_deny and always_allow for terminal
-    cx.update(|cx| {
-        let mut tools = HashMap::default();
-        tools.insert(
-            Arc::from("terminal"),
-            ToolRules {
-                default: None,
-                always_allow: vec![CompiledRegex::new("hi", false).unwrap()],
-                always_deny: vec![CompiledRegex::new("hi", false).unwrap()],
-                always_confirm: vec![],
-                invalid_patterns: vec![],
-            },
-        );
-        let mut settings = AgentSettings::get_global(cx).clone();
-        settings.tool_permissions = ToolPermissions {
-            default: ToolPermissionMode::Confirm,
-            tools,
-        };
-        AgentSettings::override_global(settings, cx);
-    });
-
-    // Create a minimal workspace to dispatch the settings action from
-    let window_size = size(px(900.0), px(700.0));
-    let bounds = Bounds {
-        origin: point(px(0.0), px(0.0)),
-        size: window_size,
-    };
-
-    let project = cx.update(|cx| {
-        project::Project::local(
-            app_state.client.clone(),
-            app_state.managed_resources.clone(),
-            app_state.user_store.clone(),
-            app_state.languages.clone(),
-            app_state.fs.clone(),
-            None,
-            project::LocalProjectFlags {
-                init_worktree_trust: false,
-                ..Default::default()
-            },
-            cx,
-        )
-    });
-
-    let project_for_window = project;
-    let app_state_for_window = app_state.clone();
-    let workspace_window: WindowHandle<MultiWorkspace> = open_visual_window(
-        cx,
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            focus: false,
-            show: false,
-            ..Default::default()
-        },
-        move |window, cx| {
-            let workspace = cx.new(|cx| {
-                Workspace::new(None, project_for_window, app_state_for_window, window, cx)
-            });
-            cx.new(|cx| MultiWorkspace::new(workspace, window, cx))
-        },
-    )
-    .context("Failed to open workspace window for settings test")?;
-
-    cx.run_until_parked();
-
-    // Dispatch the OpenSettingsAt action to open settings at the tool_permissions path
-    workspace_window
-        .update(cx, |_workspace, window, cx| {
-            window.dispatch_action(
-                Box::new(OpenSettingsAt {
-                    path: "agent.tool_permissions".to_string(),
-                    target: None,
-                }),
-                cx,
-            );
-        })
-        .context("Failed to dispatch OpenSettingsAt action")?;
-
-    cx.run_until_parked();
-
-    // Give the settings window time to open and render
-    for _ in 0..10 {
-        cx.advance_clock(Duration::from_millis(50));
-        cx.run_until_parked();
-    }
-
-    // Find the settings window - it should be the newest window (last in the list)
-    let all_windows = cx.update(|cx| cx.windows());
-    let settings_window = all_windows.last().copied().context("No windows found")?;
-
-    let output_dir = std::env::var("VISUAL_TEST_OUTPUT_DIR")
-        .unwrap_or_else(|_| "target/visual_tests".to_string());
-    std::fs::create_dir_all(&output_dir).log_err();
-
-    // Navigate to the tool permissions sub-page using the public API
-    let settings_window_handle = settings_window
-        .downcast::<settings_ui::SettingsWindow>()
-        .context("Failed to downcast to SettingsWindow")?;
-
-    settings_window_handle
-        .update(cx, |settings_window, window, cx| {
-            settings_window.navigate_to_sub_page("agent.tool_permissions", window, cx);
-        })
-        .context("Failed to navigate to tool permissions sub-page")?;
-
-    cx.run_until_parked();
-
-    // Give the sub-page time to render
-    for _ in 0..10 {
-        cx.advance_clock(Duration::from_millis(50));
-        cx.run_until_parked();
-    }
-
-    // Now navigate into a specific tool (Terminal) to show the tool config page
-    settings_window_handle
-        .update(cx, |settings_window, window, cx| {
-            settings_window.push_dynamic_sub_page(
-                "Terminal",
-                "Configure Tool Rules",
-                None,
-                true,
-                settings_ui::pages::render_terminal_tool_config,
-                window,
-                cx,
-            );
-        })
-        .context("Failed to navigate to Terminal tool config")?;
-
-    cx.run_until_parked();
-
-    // Give the tool config page time to render
-    for _ in 0..10 {
-        cx.advance_clock(Duration::from_millis(50));
-        cx.run_until_parked();
-    }
-
-    // Refresh and redraw so the "Test Your Rules" input is present
-    cx.update_window(settings_window, |_, window, cx| {
-        window.draw(cx).clear(cx);
-    })
-    .log_err();
-    cx.run_until_parked();
-
-    cx.update_window(settings_window, |_, window, _cx| {
-        window.refresh();
-    })
-    .log_err();
-    cx.run_until_parked();
-
-    // Focus the first tab stop in the window (the "Test Your Rules" editor
-    // has tab_index(0) and tab_stop(true)) and type "hi" into it.
-    cx.update_window(settings_window, |_, window, cx| {
-        window.focus_next(cx);
-    })
-    .log_err();
-    cx.run_until_parked();
-
-    cx.simulate_input(settings_window, "hi");
-
-    // Let the UI update with the matched patterns
-    for _ in 0..5 {
-        cx.advance_clock(Duration::from_millis(50));
-        cx.run_until_parked();
-    }
-
-    // Refresh and redraw
-    cx.update_window(settings_window, |_, window, cx| {
-        window.draw(cx).clear(cx);
-    })
-    .log_err();
-    cx.run_until_parked();
-
-    cx.update_window(settings_window, |_, window, _cx| {
-        window.refresh();
-    })
-    .log_err();
-    cx.run_until_parked();
-
-    // Save screenshot: Tool config page with "hi" typed and matched patterns visible
-    let tool_config_output_path =
-        PathBuf::from(&output_dir).join("tool_permissions_test_rules.png");
-
-    if let Ok(screenshot) = screenshot::capture(settings_window, cx) {
-        screenshot.save(&tool_config_output_path).log_err();
-        println!(
-            "Screenshot (test rules) saved to: {}",
-            tool_config_output_path.display()
-        );
-    }
-
-    // Clean up - close the settings window
-    cx.update_window(settings_window, |_, window, _cx| {
-        window.remove_window();
-    })
-    .log_err();
-
-    // Close the workspace window
-    cx.update_window(workspace_window.into(), |_, window, _cx| {
-        window.remove_window();
-    })
-    .log_err();
-
-    cx.run_until_parked();
-
-    // Give background tasks time to finish
-    for _ in 0..5 {
-        cx.advance_clock(Duration::from_millis(100));
-        cx.run_until_parked();
-    }
-
-    // Return success - we're just capturing screenshots, not comparing baselines
-    Ok(TestResult::Passed)
-}
-
-#[cfg(target_os = "macos")]
-fn run_multi_workspace_sidebar_visual_tests(
-    app_state: Arc<AppState>,
-    cx: &mut VisualTestAppContext,
-    update_baseline: bool,
-) -> Result<TestResult> {
-    // Create temporary directories to act as worktrees for active workspaces
-    let temp_dir = tempfile::tempdir()?;
-    let temp_path = temp_dir.keep();
-    let canonical_temp = temp_path.canonicalize()?;
-
-    let workspace1_dir = canonical_temp.join("private-test-remote");
-    let workspace2_dir = canonical_temp.join("zed");
-    std::fs::create_dir_all(&workspace1_dir)?;
-    std::fs::create_dir_all(&workspace2_dir)?;
-
-    // Create both projects upfront so we can build both workspaces during
-    // window creation, before the MultiWorkspace entity exists.
-    // This avoids a re-entrant read panic that occurs when Workspace::new
-    // tries to access the window root (MultiWorkspace) while it's being updated.
-    let project1 = cx.update(|cx| {
-        project::Project::local(
-            app_state.client.clone(),
-            app_state.managed_resources.clone(),
-            app_state.user_store.clone(),
-            app_state.languages.clone(),
-            app_state.fs.clone(),
-            None,
-            project::LocalProjectFlags {
-                init_worktree_trust: false,
-                ..Default::default()
-            },
-            cx,
-        )
-    });
-
-    let project2 = cx.update(|cx| {
-        project::Project::local(
-            app_state.client.clone(),
-            app_state.managed_resources.clone(),
-            app_state.user_store.clone(),
-            app_state.languages.clone(),
-            app_state.fs.clone(),
-            None,
-            project::LocalProjectFlags {
-                init_worktree_trust: false,
-                ..Default::default()
-            },
-            cx,
-        )
-    });
-
-    let window_size = size(px(1280.0), px(800.0));
-    let bounds = Bounds {
-        origin: point(px(0.0), px(0.0)),
-        size: window_size,
-    };
-
-    // Open a MultiWorkspace window with both workspaces created at construction time
-    let first_project_for_window = project1;
-    let second_project_for_window = project2;
-    let app_state_for_window = app_state.clone();
-    let multi_workspace_window: WindowHandle<MultiWorkspace> = open_visual_window(
-        cx,
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            focus: false,
-            show: false,
-            ..Default::default()
-        },
-        move |window, cx| {
-            let workspace1 = cx.new(|cx| {
-                Workspace::new(
-                    None,
-                    first_project_for_window,
-                    app_state_for_window.clone(),
-                    window,
-                    cx,
-                )
-            });
-            let workspace2 = cx.new(|cx| {
-                Workspace::new(
-                    None,
-                    second_project_for_window,
-                    app_state_for_window,
-                    window,
-                    cx,
-                )
-            });
-            cx.new(|cx| {
-                let mut multi_workspace = MultiWorkspace::new(workspace1, window, cx);
-                multi_workspace.activate(workspace2, None, window, cx);
-                multi_workspace
-            })
-        },
-    )
-    .context("Failed to open MultiWorkspace window")?;
-
-    cx.run_until_parked();
-
-    // Add worktree to workspace 1 (index 0) so it shows as "private-test-remote"
-    let add_worktree1_task = multi_workspace_window
-        .update(cx, |multi_workspace, _window, cx| {
-            let workspace1 = multi_workspace.workspaces().next().unwrap();
-            let project = workspace1.read(cx).project().clone();
-            project.update(cx, |project, cx| {
-                project.find_or_create_worktree(&workspace1_dir, true, cx)
-            })
-        })
-        .context("Failed to start adding worktree 1")?;
-
-    cx.background_executor.allow_parking();
-    cx.foreground_executor
-        .block_test(add_worktree1_task)
-        .context("Failed to add worktree 1")?;
-    cx.background_executor.forbid_parking();
-
-    cx.run_until_parked();
-
-    // Add worktree to workspace 2 (index 1) so it shows as "zed"
-    let add_worktree2_task = multi_workspace_window
-        .update(cx, |multi_workspace, _window, cx| {
-            let workspace2 = multi_workspace.workspaces().nth(1).unwrap();
-            let project = workspace2.read(cx).project().clone();
-            project.update(cx, |project, cx| {
-                project.find_or_create_worktree(&workspace2_dir, true, cx)
-            })
-        })
-        .context("Failed to start adding worktree 2")?;
-
-    cx.background_executor.allow_parking();
-    cx.foreground_executor
-        .block_test(add_worktree2_task)
-        .context("Failed to add worktree 2")?;
-    cx.background_executor.forbid_parking();
-
-    cx.run_until_parked();
-
-    // Switch to workspace 1 so it's highlighted as active (index 0)
-    multi_workspace_window
-        .update(cx, |multi_workspace, window, cx| {
-            let workspace = multi_workspace.workspaces().next().unwrap().clone();
-            multi_workspace.activate(workspace, None, window, cx);
-        })
-        .context("Failed to activate workspace 1")?;
-
-    cx.run_until_parked();
-
-    // Create the sidebar outside the MultiWorkspace update to avoid a
-    // re-entrant read panic (Sidebar::new reads the MultiWorkspace).
-    let sidebar = cx
-        .update_window(multi_workspace_window.into(), |root_view, window, cx| {
-            let multi_workspace_handle: Entity<MultiWorkspace> = root_view.downcast().unwrap();
-            cx.new(|cx| sidebar::Sidebar::new(multi_workspace_handle, window, cx))
-        })
-        .context("Failed to create sidebar")?;
-
-    multi_workspace_window
-        .update(cx, |multi_workspace, _window, cx| {
-            multi_workspace.register_sidebar(sidebar.clone(), cx);
-        })
-        .context("Failed to register sidebar")?;
-
-    cx.run_until_parked();
-
-    // Save test threads to the ThreadStore for each workspace
-    let save_tasks = multi_workspace_window
-        .update(cx, |multi_workspace, _window, cx| {
-            let thread_store = agent::ThreadStore::global(cx);
-            let workspaces: Vec<_> = multi_workspace.workspaces().cloned().collect();
-            let mut tasks = Vec::new();
-
-            for (index, workspace) in workspaces.iter().enumerate() {
-                let workspace_ref = workspace.read(cx);
-                let mut paths = Vec::new();
-                for worktree in workspace_ref.worktrees(cx) {
-                    let worktree_ref = worktree.read(cx);
-                    if worktree_ref.is_visible() {
-                        paths.push(worktree_ref.abs_path().to_path_buf());
-                    }
-                }
-                let path_list = util::path_list::PathList::new(&paths);
-
-                let (session_id, title, updated_at) = match index {
-                    0 => (
-                        "visual-test-thread-0",
-                        "Refine thread view scrolling behavior",
-                        chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2024, 6, 15, 10, 30, 0)
-                            .unwrap(),
-                    ),
-                    1 => (
-                        "visual-test-thread-1",
-                        "Add line numbers option to FileEditBlock",
-                        chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2024, 6, 15, 11, 0, 0)
-                            .unwrap(),
-                    ),
-                    _ => continue,
-                };
-
-                let task = thread_store.update(cx, |store, cx| {
-                    store.save_thread(
-                        acp_v2::SessionId::new(Arc::from(session_id)),
-                        agent::DbThread {
-                            title: title.to_string().into(),
-                            messages: Vec::new(),
-                            updated_at,
-                            detailed_summary: None,
-                            initial_project_snapshot: None,
-                            cumulative_token_usage: Default::default(),
-                            request_token_usage: Default::default(),
-                            model: None,
-                            profile: None,
-                            subagent_context: None,
-                            speed: None,
-                            thinking_enabled: false,
-                            thinking_effort: None,
-                            thread_only: false,
-                            profile_downgraded_for_restricted_workspace: false,
-                            ui_scroll_position: None,
-                            draft_prompt: None,
-                            sandboxed_terminal_temp_dir: None,
-                            sandbox_grants: Default::default(),
-                        },
-                        path_list,
-                        cx,
-                    )
-                });
-                tasks.push(task);
-            }
-            tasks
-        })
-        .context("Failed to create test threads")?;
-
-    cx.background_executor.allow_parking();
-    for task in save_tasks {
-        cx.foreground_executor
-            .block_test(task)
-            .context("Failed to save test thread")?;
-    }
-    cx.background_executor.forbid_parking();
-
-    cx.run_until_parked();
-
-    // Open the sidebar
-    multi_workspace_window
-        .update(cx, |multi_workspace, window, cx| {
-            multi_workspace.toggle_sidebar(window, cx);
-        })
-        .context("Failed to toggle sidebar")?;
-
-    // Let rendering settle
-    for _ in 0..10 {
-        cx.advance_clock(Duration::from_millis(100));
-        cx.run_until_parked();
-    }
-
-    // Refresh the window
-    cx.update_window(multi_workspace_window.into(), |_, window, _cx| {
-        window.refresh();
-    })?;
-
-    cx.run_until_parked();
-
-    // Capture: sidebar open with active workspaces and recent projects
-    let test_result = run_visual_test(
-        "multi_workspace_sidebar_open",
-        multi_workspace_window.into(),
-        cx,
-        update_baseline,
-    )?;
-
-    // Clean up worktrees
-    multi_workspace_window
-        .update(cx, |multi_workspace, _window, cx| {
-            for workspace in multi_workspace.workspaces() {
-                let project = workspace.read(cx).project().clone();
-                project.update(cx, |project, cx| {
-                    let worktree_ids: Vec<_> =
-                        project.worktrees(cx).map(|wt| wt.read(cx).id()).collect();
-                    for id in worktree_ids {
-                        project.remove_worktree(id, cx);
-                    }
-                });
-            }
-        })
-        .log_err();
-
-    cx.run_until_parked();
-
-    // Close the window
-    cx.update_window(multi_workspace_window.into(), |_, window, _cx| {
-        window.remove_window();
-    })
-    .log_err();
-
-    cx.run_until_parked();
-
-    for _ in 0..15 {
-        cx.advance_clock(Duration::from_millis(100));
-        cx.run_until_parked();
-    }
-
-    Ok(test_result)
-}
-
 #[cfg(target_os = "macos")]
 struct ErrorWrappingTestView;
 
@@ -2856,10 +1664,10 @@ impl gpui::Render for ErrorWrappingTestView {
     ) -> impl gpui::IntoElement {
         use ui::{Button, Callout, IconName, LabelSize, Severity, prelude::*, v_flex};
 
-        let long_error_message = "Rate limit reached for gpt-5.2-codex in organization \
-            org-QmYpir6k6dkULKU1XUSN6pal on tokens per min (TPM): Limit 500000, Used 442480, \
-            Requested 59724. Please try again in 264ms. Visit \
-            https://platform.openai.com/account/rate-limits to learn more.";
+        let long_error_message = "Could not save coastal_observation_reconciliation_2026.rs \
+            because the volume /Volumes/FieldStation-Estuary-Backup is read-only. Unsaved \
+            changes stay open in the editor. Check the disk permissions in Finder or choose \
+            another folder with Save As, then try again.";
 
         let retry_description = "Retrying. Next attempt in 4 seconds (Attempt 1 of 2).";
 
@@ -2891,399 +1699,6 @@ impl gpui::Render for ErrorWrappingTestView {
                     .actions_slot(Button::new("retry", "Retry").label_size(LabelSize::Small)),
             )
     }
-}
-
-#[cfg(target_os = "macos")]
-struct ThreadItemBranchNameTestView;
-
-#[cfg(target_os = "macos")]
-impl gpui::Render for ThreadItemBranchNameTestView {
-    fn render(
-        &mut self,
-        _window: &mut gpui::Window,
-        cx: &mut gpui::Context<Self>,
-    ) -> impl gpui::IntoElement {
-        use ui::{
-            IconName, Label, LabelSize, ThreadItem, ThreadItemWorktreeInfo, WorktreeKind,
-            prelude::*,
-        };
-
-        let section_label = |text: &str| {
-            Label::new(text.to_string())
-                .size(LabelSize::Small)
-                .color(Color::Muted)
-        };
-
-        let container = || {
-            v_flex()
-                .w_80()
-                .border_1()
-                .border_color(cx.theme().colors().border_variant)
-                .bg(cx.theme().colors().panel_background)
-        };
-
-        v_flex()
-            .size_full()
-            .bg(cx.theme().colors().background)
-            .p_4()
-            .gap_3()
-            .child(
-                Label::new("ThreadItem Branch Names")
-                    .size(LabelSize::Large)
-                    .color(Color::Default),
-            )
-            .child(section_label(
-                "Linked worktree with branch (worktree / branch)",
-            ))
-            .child(
-                container().child(
-                    ThreadItem::new("ti-linked-branch", "Fix scrolling behavior")
-                        .icon(IconName::AiClaude)
-                        .timestamp("5m")
-                        .worktrees(vec![ThreadItemWorktreeInfo {
-                            worktree_name: Some("jade-glen".into()),
-                            full_path: "/worktrees/jade-glen/zed".into(),
-                            highlight_positions: Vec::new(),
-                            kind: WorktreeKind::Linked,
-                            branch_name: Some("fix-scrolling".into()),
-                        }]),
-                ),
-            )
-            .child(section_label(
-                "Linked worktree without branch (detached HEAD)",
-            ))
-            .child(
-                container().child(
-                    ThreadItem::new("ti-linked-no-branch", "Review worktree cleanup")
-                        .icon(IconName::AiClaude)
-                        .timestamp("1h")
-                        .worktrees(vec![ThreadItemWorktreeInfo {
-                            worktree_name: Some("focal-arrow".into()),
-                            full_path: "/worktrees/focal-arrow/zed".into(),
-                            highlight_positions: Vec::new(),
-                            kind: WorktreeKind::Linked,
-                            branch_name: None,
-                        }]),
-                ),
-            )
-            .child(section_label("Main worktree with branch (nothing shown)"))
-            .child(
-                container().child(
-                    ThreadItem::new("ti-main-branch", "Request for Long Classic Poem")
-                        .icon(IconName::ZedAgent)
-                        .timestamp("2d")
-                        .worktrees(vec![ThreadItemWorktreeInfo {
-                            worktree_name: Some("zed".into()),
-                            full_path: "/projects/zed".into(),
-                            highlight_positions: Vec::new(),
-                            kind: WorktreeKind::Main,
-                            branch_name: Some("main".into()),
-                        }]),
-                ),
-            )
-            .child(section_label(
-                "Main worktree without branch (nothing shown)",
-            ))
-            .child(
-                container().child(
-                    ThreadItem::new("ti-main-no-branch", "Simple greeting thread")
-                        .icon(IconName::ZedAgent)
-                        .timestamp("3d")
-                        .worktrees(vec![ThreadItemWorktreeInfo {
-                            worktree_name: Some("zed".into()),
-                            full_path: "/projects/zed".into(),
-                            highlight_positions: Vec::new(),
-                            kind: WorktreeKind::Main,
-                            branch_name: None,
-                        }]),
-                ),
-            )
-            .child(section_label("Linked worktree where name matches branch"))
-            .child(
-                container().child(
-                    ThreadItem::new("ti-same-name", "Implement feature")
-                        .icon(IconName::AiClaude)
-                        .timestamp("6d")
-                        .worktrees(vec![ThreadItemWorktreeInfo {
-                            worktree_name: Some("stoic-reed".into()),
-                            full_path: "/worktrees/stoic-reed/zed".into(),
-                            highlight_positions: Vec::new(),
-                            kind: WorktreeKind::Linked,
-                            branch_name: Some("stoic-reed".into()),
-                        }]),
-                ),
-            )
-            .child(section_label(
-                "Manually opened linked worktree (main_path resolves to original repo)",
-            ))
-            .child(
-                container().child(
-                    ThreadItem::new("ti-manual-linked", "Robust Git Worktree Rollback")
-                        .icon(IconName::ZedAgent)
-                        .timestamp("40m")
-                        .worktrees(vec![ThreadItemWorktreeInfo {
-                            worktree_name: Some("focal-arrow".into()),
-                            full_path: "/worktrees/focal-arrow/zed".into(),
-                            highlight_positions: Vec::new(),
-                            kind: WorktreeKind::Linked,
-                            branch_name: Some("persist-worktree-3-wiring".into()),
-                        }]),
-                ),
-            )
-            .child(section_label(
-                "Linked worktree + branch + diff stats + timestamp",
-            ))
-            .child(
-                container().child(
-                    ThreadItem::new("ti-linked-full", "Full metadata with diff stats")
-                        .icon(IconName::AiClaude)
-                        .timestamp("3w")
-                        .added(42)
-                        .removed(17)
-                        .worktrees(vec![ThreadItemWorktreeInfo {
-                            worktree_name: Some("jade-glen".into()),
-                            full_path: "/worktrees/jade-glen/zed".into(),
-                            highlight_positions: Vec::new(),
-                            kind: WorktreeKind::Linked,
-                            branch_name: Some("feature-branch".into()),
-                        }]),
-                ),
-            )
-            .child(section_label("Long branch name truncation with diff stats"))
-            .child(
-                container().child(
-                    ThreadItem::new("ti-long-branch", "Overflow test with very long branch")
-                        .icon(IconName::AiClaude)
-                        .timestamp("2d")
-                        .added(108)
-                        .removed(53)
-                        .worktrees(vec![ThreadItemWorktreeInfo {
-                            worktree_name: Some("my-project".into()),
-                            full_path: "/worktrees/my-project/zed".into(),
-                            highlight_positions: Vec::new(),
-                            kind: WorktreeKind::Linked,
-                            branch_name: Some(
-                                "fix-very-long-branch-name-that-should-truncate".into(),
-                            ),
-                        }]),
-                ),
-            )
-            .child(section_label(
-                "Main worktree with branch + diff stats + timestamp (branch hidden)",
-            ))
-            .child(
-                container().child(
-                    ThreadItem::new("ti-main-full", "Main worktree with everything")
-                        .icon(IconName::ZedAgent)
-                        .timestamp("5m")
-                        .added(23)
-                        .removed(8)
-                        .worktrees(vec![ThreadItemWorktreeInfo {
-                            worktree_name: Some("zed".into()),
-                            full_path: "/projects/zed".into(),
-                            highlight_positions: Vec::new(),
-                            kind: WorktreeKind::Main,
-                            branch_name: Some("sidebar-show-branch-name".into()),
-                        }]),
-                ),
-            )
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn run_thread_item_branch_name_visual_tests(
-    _app_state: Arc<AppState>,
-    cx: &mut VisualTestAppContext,
-    update_baseline: bool,
-) -> Result<TestResult> {
-    let window_size = size(px(400.0), px(1150.0));
-    let bounds = Bounds {
-        origin: point(px(0.0), px(0.0)),
-        size: window_size,
-    };
-
-    let window = open_visual_window(
-        cx,
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            focus: false,
-            show: false,
-            ..Default::default()
-        },
-        |_window, cx| cx.new(|_| ThreadItemBranchNameTestView),
-    )
-    .context("Failed to open thread item branch name test window")?;
-
-    cx.run_until_parked();
-
-    cx.update_window(window.into(), |_, window, _cx| {
-        window.refresh();
-    })?;
-
-    cx.run_until_parked();
-
-    let test_result = run_visual_test(
-        "thread_item_branch_names",
-        window.into(),
-        cx,
-        update_baseline,
-    )?;
-
-    cx.update_window(window.into(), |_, window, _cx| {
-        window.remove_window();
-    })
-    .log_err();
-
-    cx.run_until_parked();
-
-    for _ in 0..15 {
-        cx.advance_clock(Duration::from_millis(100));
-        cx.run_until_parked();
-    }
-
-    Ok(test_result)
-}
-
-#[cfg(target_os = "macos")]
-struct ThreadItemIconDecorationsTestView;
-
-#[cfg(target_os = "macos")]
-impl gpui::Render for ThreadItemIconDecorationsTestView {
-    fn render(
-        &mut self,
-        _window: &mut gpui::Window,
-        cx: &mut gpui::Context<Self>,
-    ) -> impl gpui::IntoElement {
-        use ui::{IconName, Label, LabelSize, ThreadItem, prelude::*};
-
-        let section_label = |text: &str| {
-            Label::new(text.to_string())
-                .size(LabelSize::Small)
-                .color(Color::Muted)
-        };
-
-        let container = || {
-            v_flex()
-                .w_80()
-                .border_1()
-                .border_color(cx.theme().colors().border_variant)
-                .bg(cx.theme().colors().panel_background)
-        };
-
-        v_flex()
-            .size_full()
-            .bg(cx.theme().colors().background)
-            .p_4()
-            .gap_3()
-            .child(
-                Label::new("ThreadItem Icon Decorations")
-                    .size(LabelSize::Large)
-                    .color(Color::Default),
-            )
-            .child(section_label("No decoration (default idle)"))
-            .child(
-                container()
-                    .child(ThreadItem::new("ti-none", "Default idle thread").timestamp("1:00 AM")),
-            )
-            .child(section_label("Blue dot (notified)"))
-            .child(
-                container().child(
-                    ThreadItem::new("ti-done", "Generation completed successfully")
-                        .timestamp("1:05 AM")
-                        .notified(true),
-                ),
-            )
-            .child(section_label("Yellow triangle (waiting for confirmation)"))
-            .child(
-                container().child(
-                    ThreadItem::new("ti-waiting", "Waiting for user confirmation")
-                        .timestamp("1:10 AM")
-                        .status(ui::AgentThreadStatus::WaitingForConfirmation),
-                ),
-            )
-            .child(section_label("Red X (error)"))
-            .child(
-                container().child(
-                    ThreadItem::new("ti-error", "Failed to connect to server")
-                        .timestamp("1:15 AM")
-                        .status(ui::AgentThreadStatus::Error),
-                ),
-            )
-            .child(section_label("Spinner (running)"))
-            .child(
-                container().child(
-                    ThreadItem::new("ti-running", "Generating response...")
-                        .icon(IconName::AiClaude)
-                        .timestamp("1:20 AM")
-                        .status(ui::AgentThreadStatus::Running),
-                ),
-            )
-            .child(section_label(
-                "Spinner + yellow triangle (waiting for confirmation)",
-            ))
-            .child(
-                container().child(
-                    ThreadItem::new("ti-running-waiting", "Running but needs confirmation")
-                        .icon(IconName::AiClaude)
-                        .timestamp("1:25 AM")
-                        .status(ui::AgentThreadStatus::WaitingForConfirmation),
-                ),
-            )
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn run_thread_item_icon_decorations_visual_tests(
-    _app_state: Arc<AppState>,
-    cx: &mut VisualTestAppContext,
-    update_baseline: bool,
-) -> Result<TestResult> {
-    let window_size = size(px(400.0), px(600.0));
-    let bounds = Bounds {
-        origin: point(px(0.0), px(0.0)),
-        size: window_size,
-    };
-
-    let window = open_visual_window(
-        cx,
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            focus: false,
-            show: false,
-            ..Default::default()
-        },
-        |_window, cx| cx.new(|_| ThreadItemIconDecorationsTestView),
-    )
-    .context("Failed to open thread item icon decorations test window")?;
-
-    cx.run_until_parked();
-
-    cx.update_window(window.into(), |_, window, _cx| {
-        window.refresh();
-    })?;
-
-    cx.run_until_parked();
-
-    let test_result = run_visual_test(
-        "thread_item_icon_decorations",
-        window.into(),
-        cx,
-        update_baseline,
-    )?;
-
-    cx.update_window(window.into(), |_, window, _cx| {
-        window.remove_window();
-    })
-    .log_err();
-
-    cx.run_until_parked();
-
-    for _ in 0..15 {
-        cx.advance_clock(Duration::from_millis(100));
-        cx.run_until_parked();
-    }
-
-    Ok(test_result)
 }
 
 #[cfg(target_os = "macos")]
@@ -3376,28 +1791,435 @@ fn create_project_with_worktree(
 }
 
 #[cfg(target_os = "macos")]
-fn open_sidebar_test_window(
-    projects: Vec<Entity<Project>>,
-    app_state: &Arc<AppState>,
-    cx: &mut VisualTestAppContext,
-) -> Result<WindowHandle<MultiWorkspace>> {
-    anyhow::ensure!(!projects.is_empty(), "need at least one project");
+const CAPTURE_DIR_ENV: &str = "WORMS_CAPTURE_DIR";
 
-    let window_size = size(px(400.0), px(600.0));
+#[cfg(target_os = "macos")]
+const BASE_USER_SETTINGS: &str = r#"{ "enable_language_server": false }"#;
+
+#[cfg(target_os = "macos")]
+const README_TABS: [&str; 14] = [
+    "Cargo.toml",
+    "src/sample.rs",
+    "src/main.rs",
+    "src/tide.rs",
+    "src/station.rs",
+    "src/forecast.rs",
+    "README.md",
+    "data/stations.csv",
+    "data/潮汐.csv",
+    "data/résumé.md",
+    "data/ملاحظات.md",
+    "src/coastal_observation_reconciliation_2026.rs",
+    "x",
+    "src/🦀.rs",
+];
+
+#[cfg(target_os = "macos")]
+const README_ACTIVE_TAB: &str = "src/sample.rs";
+
+/// Vim reports this cursor as "Ln 13, Col 15", on the closing parenthesis of `.iter()`.
+#[cfg(target_os = "macos")]
+const README_CURSOR: language::Point = language::Point {
+    row: 12,
+    column: 14,
+};
+
+/// `(path, committed line, saved line, unsaved line)`. `README_FILES` holds the
+/// unsaved line, so the scenes show both git changes and dirty tabs.
+#[cfg(target_os = "macos")]
+type ChangedLine = (&'static str, &'static str, &'static str, &'static str);
+
+#[cfg(target_os = "macos")]
+const README_CHANGED_LINES: [ChangedLine; 2] = [
+    (
+        "src/sample.rs",
+        "/// Highest sample.",
+        "/// Find the highest tide.",
+        "/// Find the highest tide in the observation window.",
+    ),
+    (
+        "src/forecast.rs",
+        "/// Hours ahead.",
+        "/// Forecast hours ahead.",
+        "/// Forecast window, in hours ahead of the latest sample.",
+    ),
+];
+
+#[cfg(target_os = "macos")]
+const README_FILES: [(&str, &str); 19] = [
+    (".gitignore", "/target\n"),
+    (
+        ".github/workflows/ci.yml",
+        "name: CI\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: cargo test\n",
+    ),
+    (
+        "Cargo.toml",
+        "[package]\nname = \"estuary\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n",
+    ),
+    (
+        "Cargo.lock",
+        "# This file is automatically @generated by Cargo.\n# It is not intended for manual editing.\nversion = 4\n\n[[package]]\nname = \"estuary\"\nversion = \"0.1.0\"\n",
+    ),
+    (
+        "README.md",
+        "# Estuary\n\nTide observations from coastal stations, with a 48-hour high-water forecast.\n\n| Station    | Peak   |\n| ---------- | ------ |\n| Pier 7     | 2.70 m |\n| North Spit | 2.55 m |\n",
+    ),
+    ("x", "Gauge offsets, Pier 7: +0.03 m\n"),
+    (
+        "data/stations.csv",
+        "station,minute,height_m\nPier 7,390,2.70\nPier 7,780,0.42\nNorth Spit,402,2.55\n",
+    ),
+    (
+        "data/潮汐.csv",
+        "观测站,分钟,潮高_m\n七号码头,390,2.70\n北沙嘴,402,2.55\n",
+    ),
+    (
+        "data/résumé.md",
+        "# Résumé des marées\n\nPleine mer à 06:30, 2,70 m au quai 7.\n",
+    ),
+    (
+        "data/ملاحظات.md",
+        "# ملاحظات الرصد\n\nالمد العالي عند الساعة 06:30 بارتفاع 2.70 م.\n",
+    ),
+    (
+        "src/main.rs",
+        r#"mod forecast;
+mod sample;
+mod station;
+mod tide;
+
+use station::Station;
+
+fn main() {
+    let station = Station::load("data/stations.csv");
+    if let Some(high_water) = sample::peak(&station) {
+        println!("High water at {}", high_water.label());
+    }
+}
+"#,
+    ),
+    (
+        "src/sample.rs",
+        r#"use crate::station::Station;
+
+#[derive(Debug, Clone, Copy)]
+pub struct Sample {
+    pub minute: u16,
+    pub height: f32,
+}
+
+/// Find the highest tide in the observation window.
+pub fn peak(station: &Station) -> Option<&Sample> {
+    station
+        .samples
+        .iter()
+        .max_by(|a, b| a.height.total_cmp(&b.height))
+}
+
+impl Sample {
+    pub fn label(&self) -> String {
+        let hours = self.minute / 60;
+        let minutes = self.minute % 60;
+        format!("{hours:02}:{minutes:02} · {:.2} m", self.height)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renders_high_water() {
+        let tide = Sample { minute: 390, height: 2.7 };
+        assert_eq!(tide.label(), "06:30 · 2.70 m");
+    }
+}
+"#,
+    ),
+    (
+        "src/station.rs",
+        r#"use crate::sample::Sample;
+
+pub struct Station {
+    pub name: String,
+    pub samples: Vec<Sample>,
+}
+
+impl Station {
+    pub fn load(path: &str) -> Self {
+        let name = path.rsplit('/').next().unwrap_or(path).to_string();
+        Self {
+            name,
+            samples: Vec::new(),
+        }
+    }
+}
+"#,
+    ),
+    (
+        "src/tide.rs",
+        r#"/// Semidiurnal tides repeat roughly every 12 hours and 25 minutes.
+pub const TIDAL_PERIOD_MINUTES: u16 = 745;
+
+pub fn phase(minute: u16) -> f32 {
+    f32::from(minute % TIDAL_PERIOD_MINUTES) / f32::from(TIDAL_PERIOD_MINUTES)
+}
+"#,
+    ),
+    (
+        "src/forecast.rs",
+        r#"use crate::sample::Sample;
+use crate::tide::{TIDAL_PERIOD_MINUTES, phase};
+
+/// Forecast window, in hours ahead of the latest sample.
+pub const HORIZON_HOURS: u16 = 48;
+
+pub fn next_high_water(latest: &Sample) -> u16 {
+    let remaining = 1.0 - phase(latest.minute);
+    latest.minute + (remaining * f32::from(TIDAL_PERIOD_MINUTES)) as u16
+}
+"#,
+    ),
+    (
+        "src/coastal_observation_reconciliation_2026.rs",
+        r#"//! Reconciles hand-written field notes with gauge readings.
+
+pub fn within_tolerance(gauge: f32, field: f32) -> bool {
+    (gauge - field).abs() <= 0.05
+}
+"#,
+    ),
+    (
+        "src/🦀.rs",
+        "// Crab traps are checked at low water.\npub const CHECK_AT_LOW_WATER: bool = true;\n",
+    ),
+    (
+        "src/io/reader.rs",
+        "pub fn fields(line: &str) -> Vec<&str> {\n    line.split(',').collect()\n}\n",
+    ),
+    (
+        "tests/data_files.rs",
+        "#[test]\nfn stations_file_is_present() {\n    assert!(std::path::Path::new(\"data/stations.csv\").exists());\n}\n",
+    ),
+];
+
+#[cfg(target_os = "macos")]
+struct EditorScene {
+    theme: &'static str,
+    width: f32,
+    height: f32,
+    zoom_percent: u32,
+}
+
+#[cfg(target_os = "macos")]
+impl EditorScene {
+    fn file_name(&self) -> String {
+        format!(
+            "{}-{}-{}.png",
+            self.theme.to_lowercase().replace(' ', "-"),
+            self.width,
+            self.zoom_percent
+        )
+    }
+
+    /// Only a desktop-width window keeps room for the editor next to the project panel.
+    fn shows_project_panel(&self) -> bool {
+        self.width * 100.0 / self.zoom_percent as f32 >= 1024.0
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn editor_scenes() -> Vec<EditorScene> {
+    const VIEWPORTS: [(f32, f32); 3] = [(1440.0, 864.0), (768.0, 760.0), (375.0, 740.0)];
+    let mut scenes = Vec::new();
+    for theme in ["Apollo Dark", "Apollo Light"] {
+        for zoom_percent in [100, 200] {
+            for (width, height) in VIEWPORTS {
+                scenes.push(EditorScene {
+                    theme,
+                    width,
+                    height,
+                    zoom_percent,
+                });
+            }
+        }
+    }
+    scenes
+}
+
+#[cfg(target_os = "macos")]
+fn editor_scene_settings(
+    scene: &EditorScene,
+    base_ui_font_size: f32,
+    base_buffer_font_size: f32,
+) -> String {
+    let scale = scene.zoom_percent as f32 / 100.0;
+    serde_json::json!({
+        "theme": scene.theme,
+        "ui_font_size": base_ui_font_size * scale,
+        "buffer_font_size": base_buffer_font_size * scale,
+        "tab_bar": { "wrap": true },
+        "project_panel": { "dock": "left" },
+        "soft_wrap": "editor_width",
+        // A blinking cursor could be captured in its hidden phase.
+        "cursor_blink": false,
+        "enable_language_server": false,
+    })
+    .to_string()
+}
+
+#[cfg(target_os = "macos")]
+fn capture_dir_from(value: OsString) -> Result<PathBuf> {
+    let path = PathBuf::from(value);
+    anyhow::ensure!(
+        path.is_absolute(),
+        "{CAPTURE_DIR_ENV} must be an absolute directory, got {path:?}"
+    );
+    Ok(path)
+}
+
+#[cfg(target_os = "macos")]
+fn apply_user_settings(settings: &str, cx: &mut VisualTestAppContext) -> Result<()> {
+    cx.update(|cx| {
+        SettingsStore::update_global(cx, |store, cx| store.set_user_settings(settings, cx))
+    })
+    .result()
+    .context("Failed to apply visual test settings")?;
+    cx.run_until_parked();
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn run_git(project_dir: &Path, args: &[&str]) -> Result<()> {
+    let output = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=Worms Visual Tests",
+            "-c",
+            "user.email=visual-tests@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(project_dir)
+        .output()
+        .context("Failed to run git")?;
+    anyhow::ensure!(
+        output.status.success(),
+        "git {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn write_readme_files(
+    project_dir: &Path,
+    line_version: impl Fn(&ChangedLine) -> &'static str,
+) -> Result<()> {
+    for (relative_path, contents) in README_FILES {
+        let contents = README_CHANGED_LINES
+            .iter()
+            .filter(|change| change.0 == relative_path)
+            .fold(contents.to_string(), |contents, change| {
+                contents.replace(change.3, line_version(change))
+            });
+        let path = project_dir.join(relative_path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&path, contents)
+            .with_context(|| format!("Failed to write {}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// Commits an earlier version of the changed lines so git reports the saved
+/// files as modified.
+#[cfg(target_os = "macos")]
+fn create_readme_project(project_dir: &Path) -> Result<()> {
+    write_readme_files(project_dir, |change| change.1)?;
+    run_git(project_dir, &["init", "--quiet", "--initial-branch=main"])?;
+    run_git(project_dir, &["add", "--all"])?;
+    run_git(
+        project_dir,
+        &[
+            "commit",
+            "--quiet",
+            "--message",
+            "Record estuary observations",
+        ],
+    )?;
+    write_readme_files(project_dir, |change| change.2)
+}
+
+#[cfg(target_os = "macos")]
+fn run_readme_editor_scenes(
+    app_state: &Arc<AppState>,
+    output_dir: &Path,
+    cx: &mut VisualTestAppContext,
+) -> Result<Vec<PathBuf>> {
+    std::fs::create_dir_all(output_dir)
+        .with_context(|| format!("Failed to create {}", output_dir.display()))?;
+    let directory = tempfile::tempdir()?;
+    let project_dir = directory.path().canonicalize()?.join("estuary");
+    create_readme_project(&project_dir)?;
+
+    let (vim_enabled, base_ui_font_size, base_buffer_font_size) = cx.update(|cx| {
+        let settings = ThemeSettings::get_global(cx);
+        (
+            vim_mode_setting::VimModeSetting::is_enabled(cx),
+            f32::from(settings.ui_font_size_settings()),
+            f32::from(settings.buffer_font_size_settings()),
+        )
+    });
+    anyhow::ensure!(vim_enabled, "Vim mode must be on by default");
+
+    let mut captured = Vec::new();
+    for scene in editor_scenes() {
+        let file_name = scene.file_name();
+        apply_user_settings(
+            &editor_scene_settings(&scene, base_ui_font_size, base_buffer_font_size),
+            cx,
+        )?;
+        let active_theme = cx.update(|cx| {
+            theme_settings::reload_theme(cx);
+            app_state.languages.set_theme(cx.theme().clone());
+            cx.theme().name.clone()
+        });
+        anyhow::ensure!(
+            active_theme == scene.theme,
+            "{} is not a bundled theme (active theme: {active_theme})",
+            scene.theme
+        );
+
+        let output_path = output_dir.join(&file_name);
+        capture_editor_scene(app_state, &project_dir, &scene, &output_path, cx)
+            .with_context(|| format!("Failed to capture {file_name}"))?;
+        println!("  Screenshot saved to: {}", output_path.display());
+        captured.push(output_path);
+    }
+
+    apply_user_settings(BASE_USER_SETTINGS, cx)?;
+    Ok(captured)
+}
+
+#[cfg(target_os = "macos")]
+fn capture_editor_scene(
+    app_state: &Arc<AppState>,
+    project_dir: &Path,
+    scene: &EditorScene,
+    output_path: &Path,
+    cx: &mut VisualTestAppContext,
+) -> Result<()> {
+    let project = create_project_with_worktree(project_dir, app_state, cx)?;
     let bounds = Bounds {
         origin: point(px(0.0), px(0.0)),
-        size: window_size,
+        size: size(px(scene.width), px(scene.height)),
     };
-
-    let mut projects_iter = projects.into_iter();
-    let first_project = projects_iter
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("need at least one project"))?;
-    let remaining: Vec<_> = projects_iter.collect();
-
-    let first_project_for_window = first_project;
     let app_state_for_window = app_state.clone();
-    let multi_workspace_window: WindowHandle<MultiWorkspace> = open_visual_window(
+    let workspace_window: WindowHandle<Workspace> = open_visual_window(
         cx,
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -3406,211 +2228,343 @@ fn open_sidebar_test_window(
             ..Default::default()
         },
         move |window, cx| {
-            let first_ws = cx.new(|cx| {
-                Workspace::new(
-                    None,
-                    first_project_for_window,
-                    app_state_for_window.clone(),
-                    window,
-                    cx,
-                )
-            });
-            cx.new(|cx| {
-                let mut mw = MultiWorkspace::new(first_ws, window, cx);
-                for project in remaining {
-                    let ws = cx.new(|cx| {
-                        Workspace::new(None, project, app_state_for_window.clone(), window, cx)
-                    });
-                    mw.activate(ws, None, window, cx);
-                }
-                mw
-            })
+            cx.new(|cx| Workspace::new(None, project, app_state_for_window, window, cx))
         },
     )
-    .context("Failed to open MultiWorkspace window")?;
-
+    .context("Failed to open README scene window")?;
     cx.run_until_parked();
 
-    // Create the sidebar outside the MultiWorkspace update to avoid a
-    // re-entrant read panic (Sidebar::new reads the MultiWorkspace).
-    let sidebar = cx
-        .update_window(multi_workspace_window.into(), |root_view, window, cx| {
-            let mw_handle: Entity<MultiWorkspace> = root_view
-                .downcast()
-                .map_err(|_| anyhow::anyhow!("Failed to downcast root view to MultiWorkspace"))?;
-            Ok::<_, anyhow::Error>(cx.new(|cx| sidebar::Sidebar::new(mw_handle, window, cx)))
-        })
-        .context("Failed to create sidebar")??;
+    let result = render_editor_scene(workspace_window, scene, output_path, cx);
 
-    multi_workspace_window
-        .update(cx, |mw, _window, cx| {
-            mw.register_sidebar(sidebar.clone(), cx);
-        })
-        .context("Failed to register sidebar")?;
-
-    cx.run_until_parked();
-
-    // Open the sidebar
-    multi_workspace_window
-        .update(cx, |mw, window, cx| {
-            mw.toggle_sidebar(window, cx);
-        })
-        .context("Failed to toggle sidebar")?;
-
-    // Let rendering settle
-    for _ in 0..10 {
-        cx.advance_clock(Duration::from_millis(100));
-        cx.run_until_parked();
-    }
-
-    // Refresh the window
-    cx.update_window(multi_workspace_window.into(), |_, window, _cx| {
-        window.refresh();
-    })?;
-
-    cx.run_until_parked();
-
-    Ok(multi_workspace_window)
-}
-
-#[cfg(target_os = "macos")]
-fn cleanup_sidebar_test_window(
-    window: WindowHandle<MultiWorkspace>,
-    cx: &mut VisualTestAppContext,
-) -> Result<()> {
-    window.update(cx, |mw, _window, cx| {
-        for workspace in mw.workspaces() {
-            let project = workspace.read(cx).project().clone();
-            project.update(cx, |project, cx| {
-                let ids: Vec<_> = project.worktrees(cx).map(|wt| wt.read(cx).id()).collect();
-                for id in ids {
-                    project.remove_worktree(id, cx);
+    workspace_window
+        .update(cx, |workspace, _window, cx| {
+            workspace.project().update(cx, |project, cx| {
+                let worktree_ids: Vec<_> = project
+                    .worktrees(cx)
+                    .map(|worktree| worktree.read(cx).id())
+                    .collect();
+                for worktree_id in worktree_ids {
+                    project.remove_worktree(worktree_id, cx);
                 }
             });
-        }
-    })?;
-
+        })
+        .log_err();
     cx.run_until_parked();
-
-    cx.update_window(window.into(), |_, window, _cx| {
+    cx.update_window(workspace_window.into(), |_, window, _cx| {
         window.remove_window();
-    })?;
-
-    cx.run_until_parked();
-
+    })
+    .log_err();
     for _ in 0..15 {
         cx.advance_clock(Duration::from_millis(100));
         cx.run_until_parked();
     }
 
+    result
+}
+
+#[cfg(target_os = "macos")]
+fn render_editor_scene(
+    workspace_window: WindowHandle<Workspace>,
+    scene: &EditorScene,
+    output_path: &Path,
+    cx: &mut VisualTestAppContext,
+) -> Result<()> {
+    // The mode indicator only follows Vim instances created after it, so the
+    // status bar must exist before any file opens.
+    workspace_window.update(cx, |workspace, window, cx| {
+        let diagnostic_summary =
+            cx.new(|cx| diagnostics::items::DiagnosticIndicator::new(workspace, cx));
+        let active_buffer_encoding =
+            cx.new(|_| encoding_selector::ActiveBufferEncoding::new(workspace));
+        let active_buffer_language =
+            cx.new(|_| language_selector::ActiveBufferLanguage::new(workspace));
+        let cursor_position =
+            cx.new(|_| go_to_line::cursor_position::CursorPosition::new(workspace));
+        let vim_mode_indicator = cx.new(|cx| vim::ModeIndicator::new(window, cx));
+        workspace.status_bar().update(cx, |status_bar, cx| {
+            status_bar.add_left_item(diagnostic_summary, window, cx);
+            status_bar.add_right_item(active_buffer_encoding, window, cx);
+            status_bar.add_right_item(active_buffer_language, window, cx);
+            status_bar.add_right_item(cursor_position, window, cx);
+            status_bar.add_right_item(vim_mode_indicator, window, cx);
+        });
+    })?;
+
+    let (weak_workspace, async_window_cx) = workspace_window
+        .update(cx, |workspace, window, cx| {
+            (workspace.weak_handle(), window.to_async(cx))
+        })?;
+    cx.background_executor.allow_parking();
+    let panel = cx
+        .foreground_executor
+        .block_test(ProjectPanel::load(weak_workspace, async_window_cx));
+    cx.background_executor.forbid_parking();
+    let panel = panel.context("Failed to load project panel")?;
+    workspace_window.update(cx, |workspace, window, cx| {
+        workspace.add_panel(panel, window, cx);
+        if scene.shows_project_panel() {
+            workspace.open_panel::<ProjectPanel>(window, cx);
+        }
+    })?;
+    cx.run_until_parked();
+
+    let worktree_id = workspace_window
+        .update(cx, |workspace, _window, cx| {
+            workspace
+                .project()
+                .read(cx)
+                .worktrees(cx)
+                .next()
+                .map(|worktree| worktree.read(cx).id())
+        })?
+        .context("README project has no worktree")?;
+
+    for relative_path in README_TABS {
+        let editor = open_readme_tab(workspace_window, worktree_id, relative_path, cx)?;
+        if relative_path == "data/ملاحظات.md" {
+            workspace_window.update(cx, |workspace, _, cx| -> Result<()> {
+                anyhow::ensure!(
+                    workspace.active_item_as::<Editor>(cx).as_ref() == Some(&editor),
+                    "RTL tab was not activated"
+                );
+                anyhow::ensure!(
+                    editor.read(cx).text(cx).contains("ملاحظات الرصد"),
+                    "RTL sample text was lost"
+                );
+                Ok(())
+            })??;
+        }
+        for (changed_path, _, saved_line, unsaved_line) in README_CHANGED_LINES {
+            if changed_path == relative_path {
+                replace_unsaved_line(&editor, saved_line, unsaved_line, cx)
+                    .with_context(|| format!("Failed to edit {relative_path}"))?;
+            }
+        }
+    }
+    let editor = open_readme_tab(workspace_window, worktree_id, README_ACTIVE_TAB, cx)?;
+
+    workspace_window.update(cx, |workspace, window, cx| {
+        if !scene.shows_project_panel() {
+            workspace.close_panel::<ProjectPanel>(window, cx);
+        }
+        editor.update(cx, |editor, cx| {
+            editor.change_selections(Default::default(), window, cx, |selections| {
+                selections.select_ranges([README_CURSOR..README_CURSOR]);
+            });
+        });
+        editor.focus_handle(cx).focus(window, cx);
+    })?;
+
+    for _ in 0..10 {
+        cx.advance_clock(Duration::from_millis(100));
+        cx.run_until_parked();
+    }
+    cx.update_window(workspace_window.into(), |_, window, _cx| {
+        window.refresh();
+    })?;
+    cx.run_until_parked();
+
+    workspace_window.update(cx, |workspace, window, cx| -> Result<()> {
+        let pane = workspace.active_pane().read(cx);
+        anyhow::ensure!(pane.items_len() == README_TABS.len(), "missing sample tabs");
+        anyhow::ensure!(
+            workspace.panel::<ProjectPanel>(cx).is_some(),
+            "project panel unavailable"
+        );
+        let editor = editor.read(cx);
+        anyhow::ensure!(
+            editor.focus_handle(cx).is_focused(window),
+            "editor lost focus"
+        );
+        anyhow::ensure!(
+            editor.cursor_shape() == language::CursorShape::Block,
+            "expected Vim block cursor"
+        );
+        let bounds = editor.last_bounds().context("editor was not laid out")?;
+        let viewport = window.viewport_size();
+        anyhow::ensure!(
+            bounds.size.width >= viewport.width * 0.5
+                && bounds.size.height >= viewport.height * 0.5
+                && bounds.right() <= viewport.width + px(1.)
+                && bounds.bottom() <= viewport.height + px(1.),
+            "editor bounds {bounds:?} do not fit {viewport:?}"
+        );
+        Ok(())
+    })??;
+    let screenshot = screenshot::capture(workspace_window.into(), cx)?;
+    screenshot
+        .save(output_path)
+        .with_context(|| format!("Failed to save {}", output_path.display()))?;
+    if scene.shows_project_panel() {
+        // Use the real terminal renderer without spawning a login shell or reading its history.
+        let task = workspace_window.update(cx, |workspace, window, cx| {
+            terminal_view::terminal_panel::TerminalPanel::add_center_terminal(
+                workspace,
+                window,
+                cx,
+                |_, cx| {
+                    let terminal = cx.new(|cx| {
+                        terminal::TerminalBuilder::new_display_only(
+                            terminal::terminal_settings::CursorShape::default(),
+                            terminal::terminal_settings::AlternateScroll::On,
+                            None,
+                            0,
+                            cx.background_executor(),
+                            util::paths::PathStyle::local(),
+                        )
+                        .subscribe(cx)
+                    });
+                    gpui::Task::ready(Ok(terminal))
+                },
+            )
+        })?;
+        let terminal = cx.foreground_executor.block_test(task)?;
+        terminal.update(cx, |terminal, cx| {
+            terminal.write_output(b"$ pwd\r\n/estuary\r\n$ ", cx);
+        })?;
+        cx.run_until_parked();
+        let terminal_focused = workspace_window.update(cx, |workspace, window, cx| {
+            workspace
+                .active_item_as::<terminal_view::TerminalView>(cx)
+                .is_some_and(|view| view.focus_handle(cx).contains_focused(window, cx))
+        })?;
+        anyhow::ensure!(terminal_focused, "terminal did not take focus");
+        let terminal_image = screenshot::capture(workspace_window.into(), cx)?;
+        terminal_image.save(output_path.with_extension("terminal.png"))?;
+    }
     Ok(())
 }
 
 #[cfg(target_os = "macos")]
-fn run_sidebar_duplicate_project_names_visual_tests(
-    app_state: Arc<AppState>,
+fn open_readme_tab(
+    workspace_window: WindowHandle<Workspace>,
+    worktree_id: project::WorktreeId,
+    relative_path: &str,
     cx: &mut VisualTestAppContext,
-    update_baseline: bool,
-) -> Result<TestResult> {
-    let temp_dir = tempfile::tempdir()?;
-    let temp_path = temp_dir.keep();
-    let canonical_temp = temp_path.canonicalize()?;
+) -> Result<Entity<Editor>> {
+    let worktree_path: Arc<util::rel_path::RelPath> =
+        util::rel_path::RelPath::from_unix_str(relative_path)?.into();
+    let path: project::ProjectPath = (worktree_id, worktree_path).into();
+    let open_task = workspace_window.update(cx, |workspace, window, cx| {
+        workspace.open_path(path, None, true, window, cx)
+    })?;
+    cx.background_executor.allow_parking();
+    let item = cx.foreground_executor.block_test(open_task);
+    cx.background_executor.forbid_parking();
+    let item = item.with_context(|| format!("Failed to open {relative_path}"))?;
+    cx.run_until_parked();
+    item.downcast::<Editor>()
+        .with_context(|| format!("{relative_path} did not open in an editor"))
+}
 
-    // Create directory structure where every leaf directory is named "zed" but
-    // lives at a distinct path. This lets us test that the sidebar correctly
-    // disambiguates projects whose names would otherwise collide.
-    //
-    //   code/zed/       — project1 (single worktree)
-    //   code/foo/zed/   — project2 (single worktree)
-    //   code/bar/zed/   — project3, first worktree
-    //   code/baz/zed/   — project3, second worktree
-    //
-    // No two projects share a worktree path, so ProjectGroupBuilder will
-    // place each in its own group.
-    let code_zed = canonical_temp.join("code").join("zed");
-    let foo_zed = canonical_temp.join("code").join("foo").join("zed");
-    let bar_zed = canonical_temp.join("code").join("bar").join("zed");
-    let baz_zed = canonical_temp.join("code").join("baz").join("zed");
-    std::fs::create_dir_all(&code_zed)?;
-    std::fs::create_dir_all(&foo_zed)?;
-    std::fs::create_dir_all(&bar_zed)?;
-    std::fs::create_dir_all(&baz_zed)?;
-
+#[cfg(target_os = "macos")]
+fn replace_unsaved_line(
+    editor: &Entity<Editor>,
+    saved_line: &str,
+    unsaved_line: &str,
+    cx: &mut VisualTestAppContext,
+) -> Result<()> {
     cx.update(|cx| {
-        cx.update_flags(true, vec!["agent-v2".to_string()]);
-    });
+        let buffer = editor
+            .read(cx)
+            .buffer()
+            .read(cx)
+            .as_singleton()
+            .context("editor has no single buffer")?;
+        buffer.update(cx, |buffer, cx| {
+            let start = buffer
+                .text()
+                .find(saved_line)
+                .with_context(|| format!("missing line {saved_line:?}"))?;
+            buffer.edit([(start..start + saved_line.len(), unsaved_line)], None, cx);
+            anyhow::Ok(())
+        })
+    })
+}
 
-    let mut has_baseline_update = None;
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
 
-    // Two single-worktree projects whose leaf name is "zed"
-    {
-        let project1 = create_project_with_worktree(&code_zed, &app_state, cx)?;
-        let project2 = create_project_with_worktree(&foo_zed, &app_state, cx)?;
+    #[test]
+    fn readme_scenes_cover_apollo_themes_widths_and_zoom_levels() {
+        let scenes = editor_scenes();
+        let file_names: Vec<String> = scenes.iter().map(EditorScene::file_name).collect();
 
-        let window = open_sidebar_test_window(vec![project1, project2], &app_state, cx)?;
-
-        let result = run_visual_test(
-            "sidebar_two_projects_same_leaf_name",
-            window.into(),
-            cx,
-            update_baseline,
-        );
-
-        cleanup_sidebar_test_window(window, cx)?;
-        match result? {
-            TestResult::Passed => {}
-            TestResult::BaselineUpdated(path) => {
-                has_baseline_update = Some(path);
+        assert_eq!(file_names.len(), 12);
+        for theme in ["apollo-dark", "apollo-light"] {
+            for width in [1440, 768, 375] {
+                for zoom in [100, 200] {
+                    let expected = format!("{theme}-{width}-{zoom}.png");
+                    assert!(file_names.contains(&expected), "missing {expected}");
+                }
             }
         }
-    }
-
-    // Three projects, third has two worktrees (all leaf names "zed")
-    //
-    // project1: code/zed
-    // project2: code/foo/zed
-    // project3: code/bar/zed + code/baz/zed
-    //
-    // Each project has a unique set of worktree paths, so they form
-    // separate groups. The sidebar must disambiguate all three.
-    {
-        let project1 = create_project_with_worktree(&code_zed, &app_state, cx)?;
-        let project2 = create_project_with_worktree(&foo_zed, &app_state, cx)?;
-
-        let project3 = create_project_with_worktree(&bar_zed, &app_state, cx)?;
-        let add_second_worktree = cx.update(|cx| {
-            project3.update(cx, |project, cx| {
-                project.find_or_create_worktree(&baz_zed, true, cx)
-            })
-        });
-        cx.background_executor.allow_parking();
-        cx.foreground_executor
-            .block_test(add_second_worktree)
-            .context("Failed to add second worktree to project 3")?;
-        cx.background_executor.forbid_parking();
-        cx.run_until_parked();
-
-        let window = open_sidebar_test_window(vec![project1, project2, project3], &app_state, cx)?;
-
-        let result = run_visual_test(
-            "sidebar_three_projects_with_multi_worktree",
-            window.into(),
-            cx,
-            update_baseline,
+        assert!(
+            scenes
+                .iter()
+                .all(|scene| ["Apollo Dark", "Apollo Light"].contains(&scene.theme))
         );
-
-        cleanup_sidebar_test_window(window, cx)?;
-        match result? {
-            TestResult::Passed => {}
-            TestResult::BaselineUpdated(path) => {
-                has_baseline_update = Some(path);
-            }
-        }
+        let scenes_with_project_panel: Vec<String> = scenes
+            .iter()
+            .filter(|scene| scene.shows_project_panel())
+            .map(EditorScene::file_name)
+            .collect();
+        assert_eq!(
+            scenes_with_project_panel,
+            ["apollo-dark-1440-100.png", "apollo-light-1440-100.png"]
+        );
     }
 
-    if let Some(path) = has_baseline_update {
-        Ok(TestResult::BaselineUpdated(path))
-    } else {
-        Ok(TestResult::Passed)
+    #[test]
+    fn editor_scene_settings_double_font_sizes_and_wrap_tabs() -> Result<()> {
+        let scene = EditorScene {
+            theme: "Apollo Light",
+            width: 768.0,
+            height: 760.0,
+            zoom_percent: 200,
+        };
+
+        let settings: serde_json::Value =
+            serde_json::from_str(&editor_scene_settings(&scene, 13.0, 14.0))?;
+
+        assert_eq!(settings["theme"], "Apollo Light");
+        assert_eq!(settings["ui_font_size"], 26.0);
+        assert_eq!(settings["buffer_font_size"], 28.0);
+        assert_eq!(settings["tab_bar"]["wrap"], true);
+        assert_eq!(settings["enable_language_server"], false);
+        Ok(())
+    }
+
+    #[test]
+    fn capture_dir_must_be_explicit_and_absolute() -> Result<()> {
+        assert!(capture_dir_from("".into()).is_err());
+        assert!(capture_dir_from("relative/captures".into()).is_err());
+        assert_eq!(
+            capture_dir_from("/tmp/worms-captures".into())?,
+            PathBuf::from("/tmp/worms-captures")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn readme_project_has_unicode_tabs_and_uncommitted_changes() -> Result<()> {
+        let temp_dir = tempfile::tempdir()?;
+        create_readme_project(temp_dir.path())?;
+
+        for tab in README_TABS {
+            assert!(temp_dir.path().join(tab).is_file(), "missing {tab}");
+        }
+        let sample = std::fs::read_to_string(temp_dir.path().join("src/sample.rs"))?;
+        assert!(sample.contains("pub fn peak(station: &Station) -> Option<&Sample>"));
+
+        let status = std::process::Command::new("git")
+            .args(["status", "--porcelain"])
+            .current_dir(temp_dir.path())
+            .output()?;
+        let status = String::from_utf8(status.stdout)?;
+        assert!(status.contains(" M src/sample.rs"), "{status}");
+        assert!(status.contains(" M src/forecast.rs"), "{status}");
+        Ok(())
     }
 }

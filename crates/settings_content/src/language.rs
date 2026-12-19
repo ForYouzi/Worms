@@ -38,6 +38,7 @@ pub struct ModifiersContent {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, JsonSchema)]
 pub struct AllLanguageSettingsContent {
     /// The edit prediction settings.
+    #[schemars(skip)]
     pub edit_predictions: Option<EditPredictionSettingsContent>,
     /// The default language settings.
     #[serde(flatten)]
@@ -91,8 +92,8 @@ impl merge_from::MergeFrom for AllLanguageSettingsContent {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum EditPredictionProvider {
-    None,
     #[default]
+    None,
     Copilot,
     Zed,
     Codestral,
@@ -685,6 +686,7 @@ pub struct LanguageSettingsContent {
     /// or manually by triggering `editor::ShowEditPrediction` (false).
     ///
     /// Default: true
+    #[schemars(skip)]
     pub show_edit_predictions: Option<bool>,
     /// Disable edit predictions in these language scopes, such as "comment" and
     /// "string".
@@ -717,6 +719,7 @@ pub struct LanguageSettingsContent {
     /// occurrence.
     ///
     /// Set `[]` to clear the inherited list. Omit this setting to inherit it unchanged.
+    #[schemars(skip)]
     pub edit_predictions_disabled_in: Option<SplicingVec>,
     /// Whether to show tabs and spaces in the editor.
     pub show_whitespaces: Option<ShowWhitespaceSetting>,

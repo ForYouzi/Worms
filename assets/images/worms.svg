@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 1024 1024" role="img" aria-labelledby="title">
+  <title id="title">Worms</title>
+  <defs>
+    <linearGradient id="tile" x2="0" y2="1">
+      <stop stop-color="#343736"/>
+      <stop offset="1" stop-color="#121516"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#545752"/>
+      <stop offset=".5" stop-color="#3c3f3c"/>
+      <stop offset="1" stop-color="#454845"/>
+    </linearGradient>
+    <linearGradient id="gold" gradientUnits="userSpaceOnUse" x1="0" y1="358" x2="0" y2="728">
+      <stop stop-color="#ffdf70"/>
+      <stop offset="1" stop-color="#ffbf30"/>
+    </linearGradient>
+    <linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="0" y1="405" x2="0" y2="720">
+      <stop stop-color="#ed8723"/>
+      <stop offset="1" stop-color="#bc591e"/>
+    </linearGradient>
+    <linearGradient id="head" gradientUnits="userSpaceOnUse" x1="0" y1="297" x2="0" y2="714">
+      <stop stop-color="#ffc134"/>
+      <stop offset="1" stop-color="#bf5c1c"/>
+    </linearGradient>
+  </defs>
+  <rect x="59" y="59" width="906" height="906" rx="210" fill="url(#tile)" stroke="url(#rim)" stroke-width="4"/>
+  <g id="worm" fill="none" stroke-width="120" stroke-linecap="round">
+    <path d="M330 714 505 409" stroke="url(#fold)"/>
+    <path d="M599 714 802 301" stroke="url(#head)"/>
+    <path d="M222 373 330 714 M505 409 599 714" stroke="url(#gold)"/>
+    <circle cx="809" cy="286" r="21" fill="#151718"/>
+  </g>
+</svg>

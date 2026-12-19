@@ -1170,11 +1170,9 @@ impl LanguageServer {
             },
             trace: None,
             workspace_folders: Some(workspace_folders),
-            client_info: release_channel::ReleaseChannel::try_global(cx).map(|release_channel| {
-                ClientInfo {
-                    name: release_channel.display_name().to_string(),
-                    version: Some(release_channel::AppVersion::global(cx).to_string()),
-                }
+            client_info: release_channel::ReleaseChannel::try_global(cx).map(|_| ClientInfo {
+                name: "Zed".into(),
+                version: Some(release_channel::ZED_COMPATIBILITY_VERSION.into()),
             }),
             locale: None,
             ..InitializeParams::default()
@@ -2629,6 +2627,13 @@ mod tests {
         server.set_workspace_folders(BTreeSet::from_iter([project_uri.clone()]));
 
         let params = cx.update(|cx| server.default_initialize_params(false, false, cx));
+        assert_eq!(
+            params.client_info,
+            Some(ClientInfo {
+                name: "Zed".into(),
+                version: Some("1.35.0".into()),
+            })
+        );
 
         assert_eq!(
             params

@@ -18,4 +18,10 @@
       // "j k": "vim::NormalBefore"
     },
   },
+  {
+    "context": "Editor && vim_mode == normal && !menu",
+    "bindings": {
+      // ";": ["workspace::SendKeystrokes", ":"]
+    },
+  },
 ]

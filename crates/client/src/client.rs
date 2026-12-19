@@ -1,6 +1,7 @@
 #[cfg(any(test, feature = "test-support"))]
 pub mod test;
 
+#[cfg(feature = "llm-token")]
 mod llm_token;
 mod proxy;
 pub mod telemetry;
@@ -15,9 +16,11 @@ use async_tungstenite::tungstenite::{
 };
 use clock::SystemClock;
 pub use cloud_api_client::CloudUrlExt;
+#[cfg(feature = "llm-token")]
 use cloud_api_client::LlmApiToken;
 use cloud_api_client::websocket_protocol::MessageToClient;
 use cloud_api_client::{ClientApiError, CloudApiClient};
+#[cfg(feature = "llm-token")]
 use cloud_api_types::OrganizationId;
 use credentials_provider::CredentialsProvider;
 use feature_flags::FeatureFlagAppExt as _;
@@ -55,6 +58,7 @@ use tokio::net::TcpStream;
 use url::Url;
 use util::{ConnectionResult, ResultExt};
 
+#[cfg(feature = "llm-token")]
 pub use llm_token::*;
 pub use rpc::*;
 pub use telemetry_events::Event;
@@ -161,6 +165,9 @@ impl Settings for ProxySettings {
 }
 
 pub fn init(client: &Arc<Client>, cx: &mut App) {
+    if client.credentials_provider.is_none() {
+        return;
+    }
     let client = Arc::downgrade(client);
     cx.on_action({
         let client = client.clone();
@@ -207,7 +214,7 @@ pub struct Client {
     http: Arc<HttpClientWithUrl>,
     cloud_client: Arc<CloudApiClient>,
     telemetry: Arc<Telemetry>,
-    credentials_provider: ClientCredentialsProvider,
+    credentials_provider: Option<ClientCredentialsProvider>,
     state: RwLock<ClientState>,
     handler_set: Mutex<ProtoMessageHandlerSet>,
     message_to_client_handlers: Mutex<Vec<MessageToClientHandler>>,
@@ -344,6 +351,36 @@ pub struct Credentials {
 impl Credentials {
     pub fn authorization_header(&self) -> String {
         format!("{} {}", self.user_id, self.access_token)
+    }
+}
+
+struct AnonymousCredentialsProvider;
+
+impl CredentialsProvider for AnonymousCredentialsProvider {
+    fn read_credentials<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a AsyncApp,
+    ) -> futures::future::LocalBoxFuture<'a, Result<Option<(String, Vec<u8>)>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn write_credentials<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+        _: &'a [u8],
+        _: &'a AsyncApp,
+    ) -> futures::future::LocalBoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(ClientApiError::NotSignedIn.into()) })
+    }
+
+    fn delete_credentials<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a AsyncApp,
+    ) -> futures::future::LocalBoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(ClientApiError::NotSignedIn.into()) })
     }
 }
 
@@ -555,13 +592,35 @@ impl Client {
         http: Arc<HttpClientWithUrl>,
         cx: &mut App,
     ) -> Arc<Self> {
+        Self::new_with_credentials_provider(
+            clock,
+            http,
+            Some(ClientCredentialsProvider::new(cx)),
+            cx,
+        )
+    }
+
+    pub fn new_anonymous(
+        clock: Arc<dyn SystemClock>,
+        http: Arc<HttpClientWithUrl>,
+        cx: &mut App,
+    ) -> Arc<Self> {
+        Self::new_with_credentials_provider(clock, http, None, cx)
+    }
+
+    fn new_with_credentials_provider(
+        clock: Arc<dyn SystemClock>,
+        http: Arc<HttpClientWithUrl>,
+        credentials_provider: Option<ClientCredentialsProvider>,
+        cx: &mut App,
+    ) -> Arc<Self> {
         Arc::new(Self {
             id: AtomicU64::new(0),
             peer: Peer::new(0),
             telemetry: Telemetry::new(clock, http.clone(), cx),
             cloud_client: Arc::new(CloudApiClient::new(http.clone())),
             http,
-            credentials_provider: ClientCredentialsProvider::new(cx),
+            credentials_provider,
             state: Default::default(),
             handler_set: Default::default(),
             message_to_client_handlers: Mutex::new(Vec::new()),
@@ -577,13 +636,27 @@ impl Client {
     }
 
     pub fn production(cx: &mut App) -> Arc<Self> {
-        let clock = Arc::new(clock::RealSystemClock);
-        let http = Arc::new(HttpClientWithUrl::new_url(
+        Self::new(
+            Arc::new(clock::RealSystemClock),
+            Self::production_http(cx),
+            cx,
+        )
+    }
+
+    pub fn anonymous(cx: &mut App) -> Arc<Self> {
+        Self::new_anonymous(
+            Arc::new(clock::RealSystemClock),
+            Self::production_http(cx),
+            cx,
+        )
+    }
+
+    fn production_http(cx: &App) -> Arc<HttpClientWithUrl> {
+        Arc::new(HttpClientWithUrl::new_url(
             cx.http_client(),
             &ClientSettings::get_global(cx).server_url,
             cx.http_client().proxy().cloned(),
-        ));
-        Self::new(clock, http, cx)
+        ))
     }
 
     pub fn id(&self) -> u64 {
@@ -595,7 +668,16 @@ impl Client {
     }
 
     pub fn credentials_provider(&self) -> Arc<dyn CredentialsProvider> {
-        self.credentials_provider.provider.clone()
+        match &self.credentials_provider {
+            Some(credentials) => credentials.provider.clone(),
+            None => Arc::new(AnonymousCredentialsProvider),
+        }
+    }
+
+    fn account_provider(&self) -> Result<&ClientCredentialsProvider, ClientApiError> {
+        self.credentials_provider
+            .as_ref()
+            .ok_or(ClientApiError::NotSignedIn)
     }
 
     pub fn cloud_client(&self) -> Arc<CloudApiClient> {
@@ -860,10 +942,10 @@ impl Client {
     }
 
     pub async fn has_credentials(&self, cx: &AsyncApp) -> bool {
-        self.credentials_provider
-            .read_credentials(cx)
-            .await
-            .is_some()
+        let Some(provider) = &self.credentials_provider else {
+            return false;
+        };
+        provider.read_credentials(cx).await.is_some()
     }
 
     pub async fn sign_in(
@@ -871,6 +953,7 @@ impl Client {
         try_provider: bool,
         cx: &AsyncApp,
     ) -> Result<Credentials> {
+        let provider = self.account_provider()?;
         let is_reauthenticating = if self.status().borrow().is_signed_out() {
             self.set_status(Status::Authenticating, cx);
             false
@@ -890,15 +973,12 @@ impl Client {
 
         if credentials.is_none()
             && try_provider
-            && let Some(stored_credentials) = self.credentials_provider.read_credentials(cx).await
+            && let Some(stored_credentials) = provider.read_credentials(cx).await
         {
             if self.validate_credentials(&stored_credentials, cx).await? {
                 credentials = Some(stored_credentials);
             } else {
-                self.credentials_provider
-                    .delete_credentials(cx)
-                    .await
-                    .log_err();
+                provider.delete_credentials(cx).await.log_err();
             }
         }
 
@@ -910,7 +990,7 @@ impl Client {
                     match authenticate {
                         Ok(creds) => {
                             if IMPERSONATE_LOGIN.is_none() {
-                                self.credentials_provider
+                                provider
                                     .write_credentials(creds.user_id, creds.access_token.clone(), cx)
                                     .await
                                     .log_err();
@@ -1033,6 +1113,7 @@ impl Client {
         try_provider: bool,
         cx: &AsyncApp,
     ) -> Result<()> {
+        self.account_provider()?;
         // Don't try to sign in again if we're already connected to Collab, as it will temporarily disconnect us.
         if self.status().borrow().is_connected() {
             return Ok(());
@@ -1417,6 +1498,9 @@ impl Client {
     }
 
     pub fn authenticate_with_browser(self: &Arc<Self>, cx: &AsyncApp) -> Task<Result<Credentials>> {
+        if let Err(error) = self.account_provider() {
+            return Task::ready(Err(error.into()));
+        }
         let http = self.http.clone();
         let this = self.clone();
         cx.spawn(async move |cx| {
@@ -1592,11 +1676,13 @@ impl Client {
         })
     }
 
+    #[cfg(feature = "llm-token")]
     pub async fn cached_llm_token(
         &self,
         llm_token: &LlmApiToken,
         organization_id: OrganizationId,
     ) -> Result<String, ClientApiError> {
+        self.account_provider()?;
         let system_id = self.telemetry().system_id().map(|x| x.to_string());
         let cloud_client = self.cloud_client();
         let result = llm_token
@@ -1612,6 +1698,7 @@ impl Client {
     /// with a refreshed token if the server signals that the cached LLM
     /// token is expired or otherwise rejected. Returns the raw response so
     /// callers can inspect headers and stream the body.
+    #[cfg(feature = "llm-token")]
     pub async fn authenticated_llm_request(
         &self,
         llm_token: &LlmApiToken,
@@ -1633,11 +1720,13 @@ impl Client {
         http_client.send(build_request(&token)?).await
     }
 
+    #[cfg(feature = "llm-token")]
     pub async fn refresh_llm_token(
         &self,
         llm_token: &LlmApiToken,
         organization_id: OrganizationId,
     ) -> Result<String, ClientApiError> {
+        self.account_provider()?;
         let system_id = self.telemetry().system_id().map(|x| x.to_string());
         let cloud_client = self.cloud_client();
         let result = llm_token
@@ -1649,11 +1738,13 @@ impl Client {
         result
     }
 
+    #[cfg(feature = "llm-token")]
     pub async fn clear_and_refresh_llm_token(
         &self,
         llm_token: &LlmApiToken,
         organization_id: OrganizationId,
     ) -> Result<String, ClientApiError> {
+        self.account_provider()?;
         let system_id = self.telemetry().system_id().map(|x| x.to_string());
         let cloud_client = self.cloud_client();
         let result = llm_token
@@ -1666,31 +1757,39 @@ impl Client {
     }
 
     pub async fn sign_out(self: &Arc<Self>, cx: &AsyncApp) {
+        let Some(provider) = &self.credentials_provider else {
+            return;
+        };
         self.state.write().credentials = None;
         self.cloud_client.clear_credentials();
         self.disconnect(cx);
 
         if self.has_credentials(cx).await {
-            self.credentials_provider
-                .delete_credentials(cx)
-                .await
-                .log_err();
+            provider.delete_credentials(cx).await.log_err();
         }
     }
 
     /// Requests a sign out to be performed asynchronously.
     pub fn request_sign_out(&self) {
-        if let Some(sign_out_tx) = self.sign_out_tx.lock().clone() {
+        if self.credentials_provider.is_some()
+            && let Some(sign_out_tx) = self.sign_out_tx.lock().clone()
+        {
             sign_out_tx.unbounded_send(()).ok();
         }
     }
 
     pub fn disconnect(self: &Arc<Self>, cx: &AsyncApp) {
+        if self.credentials_provider.is_none() {
+            return;
+        }
         self.peer.teardown();
         self.set_status(Status::SignedOut, cx);
     }
 
     pub fn reconnect(self: &Arc<Self>, cx: &AsyncApp) {
+        if self.credentials_provider.is_none() {
+            return;
+        }
         self.peer.teardown();
         self.set_status(Status::ConnectionLost, cx);
     }
@@ -1997,6 +2096,211 @@ mod tests {
         assert_eq!(
             ProxySettings::from_settings(&content).proxy.as_deref(),
             Some("http://127.0.0.1:10809")
+        );
+    }
+
+    #[gpui::test]
+    async fn test_anonymous_client_rejects_account_access(cx: &mut TestAppContext) {
+        use futures::future::LocalBoxFuture;
+
+        #[derive(Default)]
+        struct LegacyCredentials(Mutex<Vec<&'static str>>);
+
+        impl CredentialsProvider for LegacyCredentials {
+            fn read_credentials<'a>(
+                &'a self,
+                _: &'a str,
+                _: &'a AsyncApp,
+            ) -> LocalBoxFuture<'a, Result<Option<(String, Vec<u8>)>>> {
+                self.0.lock().push("read");
+                Box::pin(async { Ok(Some(("42".into(), b"legacy".to_vec()))) })
+            }
+
+            fn write_credentials<'a>(
+                &'a self,
+                _: &'a str,
+                _: &'a str,
+                _: &'a [u8],
+                _: &'a AsyncApp,
+            ) -> LocalBoxFuture<'a, Result<()>> {
+                self.0.lock().push("write");
+                Box::pin(async { Ok(()) })
+            }
+
+            fn delete_credentials<'a>(
+                &'a self,
+                _: &'a str,
+                _: &'a AsyncApp,
+            ) -> LocalBoxFuture<'a, Result<()>> {
+                self.0.lock().push("delete");
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        let credentials = Arc::new(LegacyCredentials::default());
+        let http = FakeHttpClient::create(|request| async move {
+            panic!("unexpected account request: {}", request.uri().path())
+        });
+        let client = cx.update(|cx| {
+            let mut settings = SettingsStore::test(cx);
+            settings.set_user_settings(
+                r#"{"server_url":"https://legacy.invalid","credentials_url":"https://credentials.invalid"}"#,
+                cx,
+            ).expect("valid legacy account settings");
+            cx.set_global(settings);
+            cx.set_global(zed_credentials_provider::ZedCredentialsProvider(credentials.clone()));
+            Client::new_anonymous(Arc::new(FakeSystemClock::new()), http.clone(), cx)
+        });
+        assert!(Arc::ptr_eq(&client.http_client(), &http));
+        client.override_authenticate(|_| panic!("unexpected authentication"));
+        client.override_establish_connection(|_, _| panic!("unexpected connection"));
+        let (sender, mut requests) = mpsc::unbounded();
+        client.sign_out_tx.lock().replace(sender);
+        let mut status = client.status();
+        assert_eq!(status.next().await, Some(Status::SignedOut));
+        let context = cx.to_async();
+        assert!(!client.has_credentials(&context).await);
+        for try_provider in [true, false] {
+            assert!(client.sign_in(try_provider, &context).await.is_err());
+            assert!(
+                client
+                    .sign_in_with_optional_connect(try_provider, &context)
+                    .await
+                    .is_err()
+            );
+            assert!(
+                client
+                    .connect(try_provider, &context)
+                    .await
+                    .into_response()
+                    .is_err()
+            );
+        }
+        assert!(matches!(
+            client.authenticate_with_browser(&context).now_or_never(),
+            Some(Err(_))
+        ));
+        client.request_sign_out();
+        client.sign_out(&context).await;
+        client.disconnect(&context);
+        client.reconnect(&context);
+        cx.executor().run_until_parked();
+        cx.executor().advance_clock(MAX_RECONNECTION_DELAY);
+        assert!(requests.next().now_or_never().is_none());
+        assert!(status.next().now_or_never().is_none());
+        assert_eq!(client.user_id(), None);
+        assert!(!client.cloud_client().has_credentials());
+        assert!(client.state.read()._reconnect_task.is_none());
+        assert!(client.state.read()._cloud_connection_task.is_none());
+        assert_eq!(cx.opened_url(), None);
+        let provider = client.credentials_provider();
+        let legacy_url = "https://credentials.invalid";
+        assert!(matches!(
+            provider.read_credentials(legacy_url, &context).await,
+            Ok(None)
+        ));
+        assert!(
+            provider
+                .write_credentials(legacy_url, "42", b"new", &context)
+                .await
+                .is_err()
+        );
+        assert!(
+            provider
+                .delete_credentials(legacy_url, &context)
+                .await
+                .is_err()
+        );
+        assert!(credentials.0.lock().is_empty());
+    }
+
+    #[gpui::test]
+    async fn test_anonymous_desktop_preserves_public_http_without_account_actions(
+        cx: &mut TestAppContext,
+    ) {
+        init_test(cx);
+        let (client, legacy) = cx.update(|cx| {
+            let transport = FakeHttpClient::create(|request| async move {
+                assert_eq!(request.uri().path(), "/public");
+                assert!(!request.headers().contains_key(http::header::AUTHORIZATION));
+                Ok(http_client::Response::new(Default::default()))
+            });
+            let proxy = Url::parse("http://proxy.invalid:8080").expect("valid test proxy");
+            cx.set_http_client(Arc::new(HttpClientWithUrl::new_url(
+                transport,
+                "http://example.invalid",
+                Some(proxy),
+            )));
+            let client = Client::anonymous(cx);
+            init(&client, cx);
+            assert!(!cx.is_action_available(&SignIn));
+            assert!(!cx.is_action_available(&SignOut));
+            assert!(!cx.is_action_available(&Reconnect));
+            let legacy = Client::production(cx);
+            init(&legacy, cx);
+            assert!(cx.is_action_available(&SignIn));
+            assert!(cx.is_action_available(&SignOut));
+            assert!(cx.is_action_available(&Reconnect));
+            (client, legacy)
+        });
+        let http = client.http_client();
+        assert_eq!(http.base_url(), legacy.http_client().base_url());
+        assert_eq!(http.proxy(), legacy.http_client().proxy());
+        assert!(
+            http.get("https://example.invalid/public", Default::default(), false)
+                .await
+                .is_ok()
+        );
+        client.override_authenticate(|_| panic!("unexpected authentication"));
+        assert!(client.sign_in(false, &cx.to_async()).await.is_err());
+    }
+
+    #[cfg(feature = "llm-token")]
+    #[gpui::test]
+    async fn test_anonymous_client_does_not_reuse_or_clear_legacy_tokens(cx: &mut TestAppContext) {
+        init_test(cx);
+        let legacy = CloudApiClient::new(FakeHttpClient::create(|_| async {
+            Ok(http_client::Response::new(r#"{"token":"legacy"}"#.into()))
+        }));
+        legacy.set_credentials(42, "fake".into());
+        let token = LlmApiToken::default();
+        let organization = OrganizationId("test".into());
+        assert!(
+            token
+                .cached(&legacy, None, organization.clone())
+                .await
+                .is_ok()
+        );
+        legacy.clear_credentials();
+
+        let client = cx.update(|cx| {
+            Client::new_anonymous(
+                Arc::new(FakeSystemClock::new()),
+                FakeHttpClient::create(|_| async { panic!("unexpected token request") }),
+                cx,
+            )
+        });
+        assert!(matches!(
+            client.cached_llm_token(&token, organization.clone()).await,
+            Err(ClientApiError::NotSignedIn)
+        ));
+        assert!(matches!(
+            client.refresh_llm_token(&token, organization.clone()).await,
+            Err(ClientApiError::NotSignedIn)
+        ));
+        assert!(matches!(
+            client
+                .clear_and_refresh_llm_token(&token, organization.clone())
+                .await,
+            Err(ClientApiError::NotSignedIn)
+        ));
+        assert_eq!(
+            token
+                .cached(&legacy, None, organization)
+                .await
+                .as_deref()
+                .ok(),
+            Some("legacy")
         );
     }
 

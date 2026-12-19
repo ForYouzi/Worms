@@ -66,13 +66,15 @@ pub struct ProjectSettingsContent {
     pub dap: HashMap<Arc<str>, DapSettingsContent>,
 
     /// Settings for context servers used for AI-related features.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    #[schemars(skip)]
     pub context_servers: HashMap<Arc<str>, ContextServerSettingsContent>,
 
     /// Default timeout in seconds for context server tool calls.
     /// Can be overridden per-server in context_servers configuration.
     ///
     /// Default: 60
+    #[schemars(skip)]
     pub context_server_timeout: Option<u64>,
 
     /// Configuration for how direnv configuration should be loaded
@@ -81,9 +83,7 @@ pub struct ProjectSettingsContent {
     /// The list of custom Git hosting providers.
     pub git_hosting_providers: Option<ExtendingVec<GitHostingProviderConfig>>,
 
-    /// Whether to disable all AI features in Zed.
-    ///
-    /// Default: false
+    #[schemars(skip)]
     pub disable_ai: Option<SaturatingBool>,
 }
 
@@ -120,12 +120,9 @@ pub enum ScanSymlinksSetting {
 }
 
 #[with_fallible_options]
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema, MergeFrom)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, MergeFrom)]
 pub struct WorktreeSettingsContent {
-    /// Whether to prevent this project from being shared in public channels.
-    ///
-    /// Default: false
-    #[serde(default)]
+    #[serde(skip, default = "default_true")]
     pub prevent_sharing_in_public_channels: bool,
 
     /// Exclude files matching these glob patterns from file scans, file searches,
@@ -266,6 +263,21 @@ pub struct WorktreeSettingsContent {
     /// Inherited patterns are inserted at `"..."`, and duplicates keep their first
     /// occurrence.
     pub read_only_files: Option<SplicingVec>,
+}
+
+impl Default for WorktreeSettingsContent {
+    fn default() -> Self {
+        Self {
+            prevent_sharing_in_public_channels: true,
+            file_scan_exclusions: None,
+            file_scan_inclusions: None,
+            scan_symlinks: None,
+            file_scan_depth: None,
+            private_files: None,
+            hidden_files: None,
+            read_only_files: None,
+        }
+    }
 }
 
 #[with_fallible_options]
@@ -497,7 +509,7 @@ pub struct SessionSettingsContent {
     pub restore_unsaved_buffers: Option<bool>,
     /// Whether or not to skip worktree trust checks.
     /// When trusted, project settings are synchronized automatically,
-    /// language and MCP servers are downloaded and started automatically.
+    /// language servers are downloaded and started automatically.
     ///
     /// Default: false
     pub trust_all_worktrees: Option<bool>,
@@ -683,6 +695,10 @@ pub struct GitSettings {
     ///
     /// Default: true
     pub show_stage_restore_buttons: Option<bool>,
+    /// Whether to show the merge conflict indicator in the status bar.
+    ///
+    /// Default: true
+    pub show_merge_conflict_indicator: Option<bool>,
     /// Directory where git worktrees are created, relative to the repository
     /// working directory.
     ///

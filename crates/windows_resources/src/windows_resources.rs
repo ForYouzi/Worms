@@ -55,10 +55,10 @@ fn resource_path(path: &std::path::Path) -> String {
 pub fn compile(target: Target) -> Result<(), Box<dyn std::error::Error>> {
     let channel = option_env!("RELEASE_CHANNEL").unwrap_or("dev");
     let (icon_filename, product_name) = match channel {
-        "stable" => ("app-icon.ico", "Zed"),
-        "preview" => ("app-icon-preview.ico", "Zed Preview"),
-        "nightly" => ("app-icon-nightly.ico", "Zed Nightly"),
-        _ => ("app-icon-dev.ico", "Zed Dev"),
+        "stable" => ("app-icon.ico", "Worms"),
+        "preview" => ("app-icon-preview.ico", "Worms Preview"),
+        "nightly" => ("app-icon-nightly.ico", "Worms Nightly"),
+        _ => ("app-icon-dev.ico", "Worms Dev"),
     };
     let icon = resource_path(&std::path::Path::new(ICON_DIR).join(icon_filename));
     let extra_resource = match target {
@@ -66,7 +66,7 @@ pub fn compile(target: Target) -> Result<(), Box<dyn std::error::Error>> {
         Target::AutoUpdateHelper => format!(
             "1 24 \"{}\"\n{}",
             resource_path(MANIFEST_PATH.as_ref()),
-            include_str!("../resources/update_dialog.rc")
+            include_str!("../resources/update_dialog.rc").replace("Zed", product_name)
         ),
     };
 
@@ -111,7 +111,7 @@ BEGIN
             VALUE "FileVersion", "{pkg_version}\0"
             VALUE "ProductName", "{product_name}\0"
             VALUE "ProductVersion", "{product_version}\0"
-            VALUE "CompanyName", "Zed Industries, Inc.\0"
+            VALUE "CompanyName", "Worms contributors\0"
             VALUE "LegalCopyright", "Copyright 2022 - 2025 Zed Industries, Inc.\0"
         END
     END

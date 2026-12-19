@@ -34,7 +34,9 @@ use gpui::{
     App, AppContext as _, AsyncApp, Context, Entity, EntityId, EventEmitter, Global, Subscription,
     Task, TaskExt, UpdateGlobal as _, WeakEntity, actions,
 };
-use http_client::{AsyncBody, HttpClient, HttpClientWithUrl};
+use http_client::{
+    AsyncBody, HttpClient, HttpClientWithUrl, HttpRequestExt, RedirectPolicy, Request, Response,
+};
 use language::{
     LanguageConfig, LanguageMatcher, LanguageName, LanguageQueries, LoadedLanguage, QueryFile,
     QueryFileContents, QueryFiles, Rope,
@@ -73,6 +75,17 @@ pub use extension::{
 pub use extension_settings::ExtensionSettings;
 
 use crate::headless_host::hash_directory_contents;
+
+async fn registry_get(client: &HttpClientWithUrl, url: &Url) -> Result<Response<AsyncBody>> {
+    let request = Request::get(url.as_str())
+        .header(
+            http_client::http::header::USER_AGENT,
+            format!("Zed/{}", release_channel::ZED_COMPATIBILITY_VERSION),
+        )
+        .follow_redirects(RedirectPolicy::FollowAll)
+        .body(AsyncBody::empty())?;
+    client.send(request).await
+}
 
 pub const RELOAD_DEBOUNCE_DURATION: Duration = Duration::from_millis(200);
 const FS_WATCH_LATENCY: Duration = Duration::from_millis(100);
@@ -818,9 +831,7 @@ impl ExtensionStore {
         let url = self.http_client.build_api_url(path, query);
         let http_client = self.http_client.clone();
         cx.spawn(async move |_, _| {
-            let mut response = http_client
-                .get(url?.as_ref(), AsyncBody::empty(), true)
-                .await?;
+            let mut response = registry_get(&http_client, &url?).await?;
 
             let mut body = Vec::new();
             response
@@ -885,10 +896,12 @@ impl ExtensionStore {
             });
 
             cx.background_spawn(async move {
-                let mut response = http_client
-                    .get(url.as_ref(), Default::default(), true)
+                let mut response = registry_get(&http_client, &url)
                     .await
                     .context("downloading extension")?;
+                if !response.status().is_success() {
+                    bail!("downloading extension: {}", response.status());
+                }
 
                 let content_length = response
                     .headers()

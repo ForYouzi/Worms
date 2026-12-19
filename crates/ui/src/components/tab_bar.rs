@@ -11,6 +11,7 @@ pub struct TabBar {
     children: SmallVec<[AnyElement; 2]>,
     end_children: SmallVec<[AnyElement; 2]>,
     scroll_handle: Option<ScrollHandle>,
+    wrap: bool,
 }
 
 impl TabBar {
@@ -21,11 +22,20 @@ impl TabBar {
             children: SmallVec::new(),
             end_children: SmallVec::new(),
             scroll_handle: None,
+            wrap: false,
         }
     }
 
     pub fn track_scroll(mut self, scroll_handle: &ScrollHandle) -> Self {
         self.scroll_handle = Some(scroll_handle.clone());
+        self
+    }
+
+    /// Lets the children grow the bar past one row, keeping the start and end
+    /// children on the first row. The children are responsible for wrapping and
+    /// scrolling the tabs themselves.
+    pub fn wrap(mut self, wrap: bool) -> Self {
+        self.wrap = wrap;
         self
     }
 
@@ -91,13 +101,14 @@ impl ParentElement for TabBar {
 
 impl RenderOnce for TabBar {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let wrap = self.wrap;
         div()
             .id(self.id)
             .group("tab_bar")
             .flex()
             .flex_none()
             .w_full()
-            .h(Tab::container_height(cx))
+            .when(!wrap, |this| this.h(Tab::container_height(cx)))
             .bg(cx.theme().colors().tab_bar_background)
             .when(!self.start_children.is_empty(), |this| {
                 this.child(
@@ -108,35 +119,43 @@ impl RenderOnce for TabBar {
                         .border_b_1()
                         .border_r_1()
                         .border_color(cx.theme().colors().border)
+                        .when(wrap, |this| this.self_start().h(Tab::container_height(cx)))
                         .children(self.start_children),
                 )
             })
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .h_full()
-                    .overflow_x_hidden()
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .size_full()
-                            .border_b_1()
-                            .border_color(cx.theme().colors().border),
-                    )
-                    .child(
-                        h_flex()
-                            .id("tabs")
-                            .flex_grow_1()
-                            .overflow_x_scroll()
-                            .when_some(self.scroll_handle, |cx, scroll_handle| {
-                                cx.track_scroll(&scroll_handle)
-                            })
-                            .children(self.children),
-                    ),
-            )
+            .map(|this| {
+                if wrap {
+                    // Wrapped tabs draw their own row borders and manage their own
+                    // scrolling, so they only need the remaining width.
+                    return this.child(div().flex_1().min_w_0().children(self.children));
+                }
+                this.child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .h_full()
+                        .overflow_x_hidden()
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full()
+                                .border_b_1()
+                                .border_color(cx.theme().colors().border),
+                        )
+                        .child(
+                            h_flex()
+                                .id("tabs")
+                                .flex_grow_1()
+                                .overflow_x_scroll()
+                                .when_some(self.scroll_handle, |cx, scroll_handle| {
+                                    cx.track_scroll(&scroll_handle)
+                                })
+                                .children(self.children),
+                        ),
+                )
+            })
             .when(!self.end_children.is_empty(), |this| {
                 this.child(
                     h_flex()
@@ -146,6 +165,7 @@ impl RenderOnce for TabBar {
                         .border_color(cx.theme().colors().border)
                         .border_b_1()
                         .border_l_1()
+                        .when(wrap, |this| this.self_start().h(Tab::container_height(cx)))
                         .children(self.end_children),
                 )
             })

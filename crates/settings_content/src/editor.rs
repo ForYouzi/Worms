@@ -395,6 +395,7 @@ pub struct ToolbarContent {
     /// Only applicable while reviewing a file edited by the Agent.
     ///
     /// Default: true
+    #[schemars(skip)]
     pub agent_review: Option<bool>,
     /// Whether to display code action buttons in the editor toolbar.
     ///

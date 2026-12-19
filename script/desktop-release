@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+TARGETS = ('linux-x86_64', 'macos-arm64', 'windows-x86_64')
+JOBS = {'Automation', *(f'Build {target}' for target in TARGETS)}
+
+
+def validate_tag(tag, package):
+    if not re.fullmatch(r'v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)', tag):
+        raise ValueError('Expected a stable vX.Y.Z tag')
+    if (package['version'] != tag[1:] or package['default-run'] != 'worms' or
+            package['metadata']['bundle-stable']['name'] != 'Worms'):
+        raise ValueError('The tag must match a Worms desktop build')
+
+
+def validate_ci(sha, main, tag_sha, run, jobs):
+    expected = dict(head_sha=sha, head_branch='main', event='push', status='completed', conclusion='success')
+    if main != sha or tag_sha != sha or any(run.get(key) != value for key, value in expected.items()):
+        raise ValueError('Release requires the tagged main tip and a successful push CI run')
+    if (len(jobs) != len(JOBS) or {job['name'] for job in jobs} != JOBS or
+            any(job['conclusion'] != 'success' for job in jobs)):
+        raise ValueError('Every expected CI job must pass on the release SHA')
+
+
+def guard(tag):
+    validate_tag(tag, tomllib.loads((ROOT / 'crates/zed/Cargo.toml').read_text())['package'])
+    sha = os.environ['GITHUB_SHA']
+
+    def api(path):
+        return json.loads(subprocess.check_output(['gh', 'api', f'repos/{os.environ["GITHUB_REPOSITORY"]}/{path}']))
+
+    main = api('commits/main')['sha']
+    tag_sha = api(f'commits/refs/tags/{tag}')['sha']
+    runs = api(f'actions/workflows/ci.yml/runs?event=push&branch=main&head_sha={sha}&per_page=1')['workflow_runs']
+    if not runs:
+        raise ValueError('No main push CI run for this commit')
+    run = runs[0]
+    response = api(f'actions/runs/{run["id"]}/jobs?filter=latest&per_page=100')
+    if response['total_count'] != len(response['jobs']):
+        raise ValueError('Incomplete job list')
+    validate_ci(sha, main, tag_sha, run, response['jobs'])
+
+
+def check_dependencies(graph):
+    forbidden = set('''
+        acp_thread acp_tools agent agent_servers agent_skills agent_ui ai_onboarding
+        anthropic aws-sdk-bedrock aws-sdk-bedrockruntime bedrock cloud_llm_client codestral
+        call collab_ui livekit_client webrtc-sys
+        copilot copilot_chat copilot_ui deepseek edit_prediction edit_prediction_context
+        edit_prediction_metrics edit_prediction_ui google_ai language_model language_model_selector
+        language_models language_models_cloud llama_cpp lmstudio mistral ollama open_ai open_router
+        openai_subscribed opencode prompt_store web_search web_search_providers x_ai x_ai_subscribed
+        zeta_prompt
+    '''.split())
+    names = {line.split()[0] for line in graph.splitlines() if line.strip()}
+    if not names or names & forbidden:
+        raise ValueError(f'Empty dependency graph or built-in account/AI implementations: {sorted(names & forbidden)}')
+    for line in graph.splitlines():
+        package, _, features = line.rpartition(' | ')
+        enabled = set(features.removesuffix(' (*)').split(','))
+        blocked = enabled & {'llm-token', 'predict-edits', 'upstream-ai-tests'}
+        if blocked:
+            raise ValueError(f'Built-in AI features in {package}: {sorted(blocked)}')
+
+
+def publish(tag):
+    guard(tag)
+    directory = ROOT / 'dist'
+    checksums(directory, tag)
+    existing = subprocess.check_output(['gh', 'api', '--paginate', f'repos/{os.environ["GITHUB_REPOSITORY"]}/releases?per_page=100',
+                                        '--jq', '.[].tag_name'], text=True)
+    if tag in existing.splitlines():
+        raise ValueError('A draft or published release already exists for this tag')
+    subprocess.check_output(['gh', 'release', 'create', tag, *sorted(directory.iterdir()), '--draft', '--verify-tag',
+                             '--target', os.environ['GITHUB_SHA'], '--title', f'Worms {tag}', '--generate-notes',
+                             '--notes', 'The macOS app is ad hoc signed and not notarized. Windows and Linux packages are unsigned.'])
+    with tempfile.TemporaryDirectory() as folder:
+        subprocess.check_output(['gh', 'release', 'download', tag, '--dir', folder])
+        downloaded = Path(folder)
+        sums = downloaded / 'SHA256SUMS'
+        if sums.read_bytes() != (directory / 'SHA256SUMS').read_bytes():
+            raise ValueError('Downloaded checksums differ from the draft')
+        sums.unlink()
+        checksums(downloaded, tag)
+        if sums.read_bytes() != (directory / 'SHA256SUMS').read_bytes():
+            raise ValueError('Downloaded archives differ from the draft')
+    guard(tag)
+    subprocess.check_output(['gh', 'release', 'edit', tag, '--draft=false'])
+
+
+def filename(target, tag):
+    suffix = 'tar.gz' if target == 'linux-x86_64' else 'zip'
+    return f'Worms-{tag}-{target}.{suffix}'
+
+
+def executables(root, target):
+    if target == 'macos-arm64':
+        directory = root / 'Worms.app/Contents/MacOS'
+        return directory / 'worms', directory / 'cli'
+    if target == 'windows-x86_64':
+        return root / 'Worms/Worms.exe', root / 'Worms/bin/ww.exe'
+    return root / 'Worms/libexec/worms-editor', root / 'Worms/bin/ww'
+
+
+def smoke(root, target, tag):
+    editor, launcher = executables(root, target)
+    subprocess.run([editor, '--help'], check=True, timeout=60, stdout=subprocess.DEVNULL)
+    version = subprocess.check_output([launcher, '--version'], text=True, timeout=60)
+    if not re.match(rf'^Worms {re.escape(tag[1:])}(?:\s|$)', version):
+        raise ValueError(f'Unexpected packaged launcher version: {version}')
+
+
+def mac_bundle(contents, tag):
+    iconset = contents.parent.parent / 'Worms.iconset'
+    iconset.mkdir()
+    for size in (16, 32, 128, 256, 512):
+        for scale, suffix in ((1, ''), (2, '@2x')):
+            subprocess.run(['sips', '-Z', str(size * scale), ROOT / 'crates/zed/resources/app-icon@2x.png',
+                            '--out', iconset / f'icon_{size}x{size}{suffix}.png'], check=True)
+    subprocess.run(['iconutil', '-c', 'icns', iconset, '-o', contents / 'Resources/Worms.icns'], check=True)
+    metadata = tomllib.loads((ROOT / 'crates/zed/Cargo.toml').read_text())['package']['metadata']['bundle-stable']
+    if not metadata['identifier'] or metadata['identifier'].startswith('dev.zed.'):
+        raise ValueError('A distinct Worms bundle identifier is required')
+    info = dict(CFBundleName='Worms', CFBundleDisplayName='Worms', CFBundleIdentifier=metadata['identifier'],
+                CFBundleExecutable='worms', CFBundleIconFile='Worms.icns', CFBundlePackageType='APPL',
+                CFBundleURLTypes=[dict(CFBundleURLName=metadata['identifier'],
+                                       CFBundleURLSchemes=metadata['osx_url_schemes'])],
+                CFBundleShortVersionString=tag[1:], CFBundleVersion=tag[1:], NSHighResolutionCapable=True,
+                LSMinimumSystemVersion=metadata['osx_minimum_system_version'])
+    (contents / 'Info.plist').write_bytes(plistlib.dumps(info))
+    subprocess.run(['codesign', '--force', '--deep', '--sign', '-', contents.parent], check=True)
+    subprocess.run(['codesign', '--verify', '--deep', '--strict', contents.parent], check=True)
+
+
+def package(target, tag):
+    build = ROOT / 'target/release-fast'
+    output = ROOT / 'dist'
+    output.mkdir(exist_ok=True)
+    archive = output / filename(target, tag)
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        editor, launcher = executables(root, target)
+        editor.parent.mkdir(parents=True)
+        launcher.parent.mkdir(parents=True, exist_ok=True)
+        suffix = '.exe' if target == 'windows-x86_64' else ''
+        shutil.copy2(build / f'worms{suffix}', editor)
+        shutil.copy2(build / f'cli{suffix}', launcher)
+        resources = root / ('Worms.app/Contents/Resources' if target == 'macos-arm64' else 'Worms')
+        resources.mkdir(parents=True, exist_ok=True)
+        for name in ['assets/licenses.md', 'LICENSE-GPL', 'LICENSE-APACHE']:
+            if not (ROOT / name).stat().st_size:
+                raise ValueError(f'Empty license file: {name}')
+            shutil.copy2(ROOT / name, resources)
+        if target == 'macos-arm64':
+            mac_bundle(resources.parent, tag)
+            subprocess.run(['ditto', '-c', '-k', '--keepParent', root / 'Worms.app', archive], check=True)
+        elif target == 'windows-x86_64':
+            for name in ('conpty.dll', 'x64/OpenConsole.exe', 'arm64/OpenConsole.exe'):
+                (resources / name).parent.mkdir(exist_ok=True)
+                shutil.copy2(build / name, resources / name)
+            shutil.copy2(ROOT / 'crates/zed/resources/windows/app-icon.ico', resources / 'Worms.ico')
+            shutil.make_archive(str(archive.with_suffix('')), 'zip', root, 'Worms')
+        else:
+            shutil.copy2(ROOT / 'crates/zed/resources/app-icon.png', resources / 'worms.png')
+            with tarfile.open(archive, 'w:gz') as stream:
+                stream.add(resources, arcname='Worms')
+        extracted = root / 'extracted'
+        extracted.mkdir()
+        if target == 'macos-arm64':
+            subprocess.run(['ditto', '-x', '-k', archive, extracted], check=True)
+        else:
+            shutil.unpack_archive(archive, extracted)
+        smoke(extracted, target, tag)
+    return archive
+
+
+def checksums(directory, tag):
+    expected = {filename(target, tag) for target in TARGETS}
+    if {p.name for p in directory.iterdir()} != expected:
+        raise ValueError('Unexpected or missing release archives')
+    lines = []
+    for name in sorted(expected):
+        path = directory / name
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+            raise ValueError(f'Invalid archive: {name}')
+        with path.open('rb') as archive:
+            digest = hashlib.file_digest(archive, 'sha256').hexdigest()
+        lines.append(f'{digest}  {name}\n')
+    (directory / 'SHA256SUMS').write_text(''.join(lines), encoding='utf-8')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('command', choices=('guard', 'package', 'publish', 'dependencies'))
+    parser.add_argument('--target', choices=TARGETS)
+    args = parser.parse_args()
+    if args.command == 'dependencies':
+        check_dependencies(subprocess.check_output(['cargo', 'tree', '--locked', '-p', 'zed', '-p', 'cli',
+                                                   '--edges', 'normal', '--prefix', 'none',
+                                                   '--format', '{p} | {f}', '--target', 'all'], text=True))
+        raise SystemExit(0)
+    tag = os.environ['GITHUB_REF_NAME']
+    if args.command == 'guard':
+        guard(tag)
+    elif args.command == 'package':
+        if not args.target:
+            parser.error('package requires --target')
+        validate_tag(tag, tomllib.loads((ROOT / 'crates/zed/Cargo.toml').read_text())['package'])
+        package(args.target, tag)
+    else:
+        publish(tag)

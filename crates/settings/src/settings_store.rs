@@ -515,7 +515,8 @@ impl SettingsStore {
     pub fn test(cx: &mut App) -> Self {
         static CACHED_SETTINGS_CONTENT: std::sync::LazyLock<SettingsContent> =
             std::sync::LazyLock::new(|| {
-                SettingsContent::parse_json_with_comments(crate::test_settings()).unwrap()
+                SettingsStore::parse_default_settings(crate::test_settings())
+                    .expect("valid test settings")
             });
         Self::from_settings_content(cx, CACHED_SETTINGS_CONTENT.clone())
     }
@@ -972,10 +973,76 @@ impl SettingsStore {
     /// Unlike user settings, default settings are used directly as the base for all
     /// merges, so overrides must be resolved up front.
     fn parse_default_settings(default_settings: &str) -> Result<SettingsContent> {
-        let parsed = UserSettingsContent::parse_json_with_comments(default_settings)?;
+        let mut defaults: Value = crate::parse_json_with_comments(default_settings)?;
+        anyhow::ensure!(defaults.is_object(), "default settings must be an object");
+
+        // Registered settings still require these fields even when no AI features are loaded.
+        // Keep them out of the defaults shown to users and leave provider endpoints empty.
+        let inactive = serde_json::json!({
+            "disable_ai": true,
+            "agent_servers": {},
+            "toolbar": {"agent_review": false},
+            "telemetry": {"anthropic_retention": false},
+            "vim": {"show_edit_predictions_in_normal_mode": false},
+            "show_edit_predictions": false,
+            "edit_predictions_disabled_in": [],
+            "edit_predictions": {
+                "button": false, "provider": "none", "mode": "eager",
+                "disabled_globs": [
+                    "**/.env*", "**/*.pem", "**/*.key", "**/*.cert", "**/*.crt",
+                    "**/.dev.vars", "**/secrets.yml", "**/.zed/settings.json",
+                    "/**/zed/settings.json", "/**/zed/keymap.json"
+                ],
+                "copilot": {"prediction_debounce": 0, "enable_next_edit_suggestions": false},
+                "codestral": {"prediction_debounce": 0},
+                "ollama": {"api_url": "", "max_output_tokens": 64, "prompt_format": "infer", "prediction_debounce": 0},
+                "open_ai_compatible_api": {"max_output_tokens": 64, "prompt_format": "infer", "prediction_debounce": 0},
+                "zed": {"prediction_debounce": 0}, "mercury": {"prediction_debounce": 0},
+                "allow_data_collection": "no"
+            },
+            "agent": {
+                "enabled": false, "button": false, "dock": "left", "flexible": false,
+                "threads_sidebar": {"position": "left", "default_width": 300, "auto_open": false},
+                "max_idle_retained_threads": 0, "default_width": 640, "default_height": 320,
+                "limit_content_width": false, "default_model": {"provider": "", "model": ""},
+                "commit_message_include_project_rules": false, "default_profile": "", "profiles": {},
+                "notify_when_agent_waiting": "never", "prevent_idle_sleep": false,
+                "single_file_review": false, "auto_compact": {"enabled": false, "threshold": "90%"},
+                "enable_feedback": false, "expand_edit_card": false, "expand_terminal_card": false,
+                "thinking_display": "auto", "cancel_generation_on_terminal_stop": true,
+                "use_modifier_to_send": false, "message_editor_min_lines": 4,
+                "show_turn_stats": false, "show_merge_conflict_indicator": false,
+                "auto_generate_thread_titles": false
+            },
+            "language_models": {
+                "anthropic": {"api_url": ""}, "anthropic_compatible": {}, "bedrock": {},
+                "deepseek": {"api_url": ""}, "google": {"api_url": ""},
+                "llama.cpp": {"api_url": "", "auto_discover": false}, "lmstudio": {"api_url": ""},
+                "mistral": {"api_url": ""}, "ollama": {"api_url": "", "auto_discover": false},
+                "opencode": {"api_url": ""}, "open_router": {"api_url": ""},
+                "openai": {"api_url": ""}, "openai_compatible": {},
+                "vercel_ai_gateway": {"api_url": ""}, "x_ai": {"api_url": ""}, "zed.dev": {}
+            }
+        });
+        util::merge_non_null_json_value_into(inactive, &mut defaults);
+        let parsed: UserSettingsContent = serde_json::from_value(defaults)?;
         let mut merged = (*parsed.content).clone();
         merged.merge_from_option(parsed.for_release_channel());
         merged.merge_from_option(parsed.for_os());
+
+        // Registered settings still require concrete values even without collaboration UI.
+        merged.audio = Some(crate::AudioSettingsContent::default());
+        merged.calls = Some(crate::CallSettingsContent {
+            mute_on_join: Some(true),
+            share_on_join: Some(false),
+        });
+        merged.collaboration_panel = Some(crate::PanelSettingsContent {
+            button: Some(false),
+            dock: Some(crate::DockPosition::Right),
+            default_width: Some(crate::PixelSetting(240.0)),
+        });
+        merged.workspace.show_call_status_icon = Some(false);
+        merged.file_finder.get_or_insert_default().include_channels = Some(false);
         Ok(merged)
     }
 
@@ -1413,6 +1480,20 @@ impl SettingsStore {
             .to_value()
     }
 
+    fn disable_ai(project: &mut ProjectSettingsContent) {
+        project.disable_ai = Some(true.into());
+        let languages = &mut project.all_languages;
+        if let Some(predictions) = &mut languages.edit_predictions {
+            predictions.provider = Some(crate::EditPredictionProvider::None);
+            predictions.button = Some(false);
+            predictions.allow_data_collection = Some(crate::EditPredictionDataCollectionChoice::No);
+        }
+        languages.defaults.show_edit_predictions = Some(false);
+        for language in languages.languages.0.values_mut() {
+            language.show_edit_predictions = Some(false);
+        }
+    }
+
     fn recompute_values(
         &mut self,
         changed_local_path: Option<(WorktreeId, &RelPath)>,
@@ -1443,53 +1524,22 @@ impl SettingsStore {
             }
             merged.merge_from_option(self.server_settings.as_deref());
 
-            // Merge `disable_ai` from all project/local settings into the global value.
-            // Since `SaturatingBool` uses OR logic, if any project has `disable_ai: true`,
-            // the global value will be true. This allows project-level `disable_ai` to
-            // affect the global setting used by UI elements without file context.
-            for local_settings in self.local_settings.values() {
-                merged
-                    .project
-                    .disable_ai
-                    .merge_from(&local_settings.project.disable_ai);
+            // Helix shares Vim's modal engine but has its own bindings. Suppress the
+            // inherited Vim toggle only after profile overrides, without changing the file.
+            if merged.helix_mode == Some(true) {
+                merged.vim_mode = Some(false);
             }
 
-            self.merged_settings = Rc::new(merged);
-
-            for setting_value in self.setting_values.values_mut() {
-                let value = setting_value.from_settings(&self.merged_settings);
-                setting_value.set_global_value(value);
-            }
-        } else {
-            // When only a local path changed, we still need to recompute the global
-            // `disable_ai` value since it depends on all local settings.
-            let mut merged = (*self.merged_settings).clone();
-            // Reset disable_ai to compute fresh from base settings
-            merged.project.disable_ai = self.default_settings.project.disable_ai;
-            if let Some(global) = &self.global_settings {
-                merged
-                    .project
-                    .disable_ai
-                    .merge_from(&global.project.disable_ai);
-            }
-            if let Some(user) = &self.user_settings {
-                merged
-                    .project
-                    .disable_ai
-                    .merge_from(&user.content.project.disable_ai);
-            }
-            if let Some(server) = &self.server_settings {
-                merged
-                    .project
-                    .disable_ai
-                    .merge_from(&server.project.disable_ai);
-            }
-            for local_settings in self.local_settings.values() {
-                merged
-                    .project
-                    .disable_ai
-                    .merge_from(&local_settings.project.disable_ai);
-            }
+            // Ignore legacy providers only in the effective settings, not in the editable source.
+            merged.agent.clone_from(&self.default_settings.agent);
+            merged
+                .agent_servers
+                .clone_from(&self.default_settings.agent_servers);
+            merged
+                .language_models
+                .clone_from(&self.default_settings.language_models);
+            merged.copilot = None;
+            Self::disable_ai(&mut merged.project);
             self.merged_settings = Rc::new(merged);
 
             for setting_value in self.setting_values.values_mut() {
@@ -1518,6 +1568,7 @@ impl SettingsStore {
                 self.merged_settings.as_ref().clone()
             };
             merged_local_settings.merge_from(local_settings);
+            Self::disable_ai(&mut merged_local_settings.project);
 
             project_settings_stack.push(merged_local_settings);
 
@@ -1912,8 +1963,8 @@ mod tests {
         let root = defaults
             .as_object_mut()
             .expect("default settings must be a JSON object");
-        root.insert("dev".into(), serde_json::json!({ "auto_update": false }));
-        root.insert("stable".into(), serde_json::json!({ "auto_update": true }));
+        root.insert("dev".into(), serde_json::json!({ "auto_update": true }));
+        root.insert("stable".into(), serde_json::json!({ "auto_update": false }));
         let defaults_with_overrides = serde_json::to_string(&defaults).unwrap();
 
         let mut store = SettingsStore::new(cx, &defaults_with_overrides);
@@ -1921,8 +1972,327 @@ mod tests {
 
         assert_eq!(
             store.get::<AutoUpdateSetting>(None),
-            &AutoUpdateSetting { auto_update: false },
+            &AutoUpdateSetting { auto_update: true },
             "dev override from default settings should apply",
+        );
+    }
+
+    #[test]
+    fn test_internal_defaults_preserve_unrelated_settings() -> Result<()> {
+        let settings = SettingsStore::parse_default_settings(
+            r#"{"suggest_extensions":false,"prevent_sharing_in_public_channels":true}"#,
+        )?;
+        assert!(!settings.extension.suggest_extensions);
+        assert!(settings.project.worktree.prevent_sharing_in_public_channels);
+        Ok(())
+    }
+
+    #[gpui::test]
+    fn test_account_free_defaults_and_legacy_settings(cx: &mut App) {
+        fn assert_inactive(settings: &SettingsContent) {
+            assert_eq!(settings.credentials_url, None);
+            let calls = settings.calls.as_ref().expect("internal call defaults");
+            assert_eq!(calls.mute_on_join, Some(true));
+            assert_eq!(calls.share_on_join, Some(false));
+            assert_eq!(settings.audio, Some(crate::AudioSettingsContent::default()));
+            let panel = settings
+                .collaboration_panel
+                .as_ref()
+                .expect("internal panel defaults");
+            assert_eq!(panel.button, Some(false));
+            assert_eq!(panel.dock, Some(crate::DockPosition::Right));
+            assert_eq!(panel.default_width, Some(crate::PixelSetting(240.0)));
+            assert_eq!(settings.workspace.show_call_status_icon, Some(false));
+            assert_eq!(
+                settings
+                    .file_finder
+                    .as_ref()
+                    .and_then(|finder| finder.include_channels),
+                Some(false)
+            );
+            assert!(settings.project.worktree.prevent_sharing_in_public_channels);
+        }
+
+        let mut store = SettingsStore::new(cx, &default_settings());
+        assert_inactive(store.merged_settings());
+        assert_inactive(SettingsStore::test(cx).merged_settings());
+        store
+            .set_extension_settings(
+                ExtensionsSettingsContent {
+                    all_languages: Default::default(),
+                },
+                cx,
+            )
+            .expect("extension defaults");
+        assert_inactive(store.merged_settings());
+        let legacy = r#"{
+            "server_url": "https://registry.example", "credentials_url": "https://legacy.example",
+            "title_bar": {"show_sign_in": true, "show_user_picture": true, "show_user_menu": true, "show_branch_name": false},
+            "calls": {"mute_on_join": false, "share_on_join": true},
+            "audio": {"experimental.input_audio_device": "legacy"},
+            "collaboration_panel": {"button": true, "dock": "left", "default_width": 900},
+            "file_finder": {"include_channels": true, "file_icons": false},
+            "show_call_status_icon": true, "prevent_sharing_in_public_channels": false,
+            "show_completions_on_input": false, "preferred_line_length": 92
+        }"#;
+        store
+            .set_user_settings(legacy, cx)
+            .expect("legacy user settings");
+        let user = &store.raw_user_settings().expect("legacy settings").content;
+        assert!(user.credentials_url.is_none());
+        assert!(user.collaboration_panel.is_none());
+        assert!(user.calls.is_none());
+        assert!(user.audio.is_none());
+        let merged = store.merged_settings();
+        assert_inactive(merged);
+        assert_eq!(
+            merged.server_url.as_deref(),
+            Some("https://registry.example")
+        );
+        assert_eq!(
+            merged
+                .title_bar
+                .as_ref()
+                .and_then(|bar| bar.show_branch_name),
+            Some(false)
+        );
+        assert_eq!(
+            merged
+                .file_finder
+                .as_ref()
+                .and_then(|finder| finder.file_icons),
+            Some(false)
+        );
+        assert_eq!(
+            merged
+                .project
+                .all_languages
+                .defaults
+                .show_completions_on_input,
+            Some(false)
+        );
+        assert!(
+            store
+                .edits_for_update(legacy, |_| {})
+                .expect("no-op edit")
+                .is_empty()
+        );
+
+        let local = (WorktreeId::from_usize(1), RelPath::empty_arc());
+        store
+            .set_local_settings(
+                local.0,
+                LocalSettingsPath::InWorktree(local.1.clone()),
+                LocalSettingsKind::Settings,
+                Some(legacy),
+                cx,
+            )
+            .expect("legacy project settings");
+        let project = store
+            .get_content_for_file(SettingsFile::Project(local))
+            .expect("project settings");
+        assert!(project.project.worktree.prevent_sharing_in_public_channels);
+        assert_eq!(
+            project.project.all_languages.defaults.preferred_line_length,
+            Some(92)
+        );
+        assert!(project.credentials_url.is_none());
+        assert!(project.calls.is_none());
+    }
+
+    #[gpui::test]
+    fn test_desktop_defaults_and_overrides(cx: &mut App) {
+        let mut store = SettingsStore::new(cx, &default_settings());
+        let defaults = store.merged_settings();
+        assert_eq!(defaults.vim_mode, Some(true));
+        let telemetry = defaults.telemetry.as_ref().expect("telemetry defaults");
+        assert_eq!(telemetry.metrics, Some(false));
+        assert_eq!(telemetry.diagnostics, Some(false));
+        assert_eq!(telemetry, &crate::TelemetrySettingsContent::default());
+        assert_eq!(
+            defaults.tab_bar.as_ref().and_then(|tabs| tabs.wrap),
+            Some(false)
+        );
+        assert_eq!(defaults.theme.theme, Some(crate::ThemeSelection::default()));
+        assert_eq!(defaults.theme.ui_font_size, Some(crate::FontSize(13.0)));
+        assert_eq!(defaults.theme.buffer_font_size, Some(crate::FontSize(14.0)));
+        assert_eq!(
+            defaults.theme.buffer_line_height,
+            Some(crate::BufferLineHeight::Custom(1.5714286))
+        );
+
+        let initial = crate::initial_user_settings_content();
+        assert_eq!(
+            crate::parse_json_with_comments::<Value>(&initial).expect("initial settings"),
+            serde_json::json!({})
+        );
+        store
+            .set_user_settings(&initial, cx)
+            .expect("initial settings");
+        assert_eq!(
+            store.merged_settings().theme,
+            store.raw_default_settings().theme
+        );
+        store
+            .set_user_settings(
+                r#"{
+            "vim_mode": false, "tab_bar": {"wrap": true}, "theme": "One Dark",
+            "ui_font_size": 17, "buffer_font_size": 18, "buffer_line_height": "standard"
+        }"#,
+                cx,
+            )
+            .expect("explicit user settings");
+        let merged = store.merged_settings();
+        assert_eq!(merged.vim_mode, Some(false));
+        assert_eq!(
+            merged.tab_bar.as_ref().and_then(|tabs| tabs.wrap),
+            Some(true)
+        );
+        assert_eq!(
+            merged.theme.theme,
+            Some(crate::ThemeSelection::Static(ThemeName("One Dark".into())))
+        );
+        assert_eq!(merged.theme.ui_font_size, Some(crate::FontSize(17.0)));
+        assert_eq!(merged.theme.buffer_font_size, Some(crate::FontSize(18.0)));
+        assert_eq!(
+            merged.theme.buffer_line_height,
+            Some(crate::BufferLineHeight::Standard)
+        );
+
+        store
+            .set_user_settings(r#"{"helix_mode":true}"#, cx)
+            .expect("Helix settings");
+        assert_eq!(store.merged_settings().helix_mode, Some(true));
+        assert_eq!(store.merged_settings().vim_mode, Some(false));
+        store
+            .set_user_settings(r#"{"helix_mode":false,"vim_mode":false}"#, cx)
+            .expect("onboarding opt out");
+        assert_eq!(store.merged_settings().vim_mode, Some(false));
+        store.set_user_settings("{}", cx).expect("restore defaults");
+        assert_eq!(store.merged_settings().vim_mode, Some(true));
+        assert_eq!(
+            store
+                .merged_settings()
+                .tab_bar
+                .as_ref()
+                .and_then(|tabs| tabs.wrap),
+            Some(false)
+        );
+    }
+
+    #[gpui::test]
+    fn test_active_profile_overrides_desktop_preferences(cx: &mut App) {
+        let mut store = SettingsStore::new(cx, &default_settings());
+        cx.set_global(ActiveSettingsProfileName("editing".into()));
+        store
+            .set_user_settings(
+                r#"{
+            "vim_mode": true, "theme": "One Dark", "tab_bar": {"wrap": true},
+            "profiles": {"editing": {"settings": {"vim_mode": false, "tab_bar": {"wrap": false}}}}
+        }"#,
+                cx,
+            )
+            .expect("user-based profile");
+        let merged = store.merged_settings();
+        assert_eq!(merged.vim_mode, Some(false));
+        assert_eq!(
+            merged.tab_bar.as_ref().and_then(|tabs| tabs.wrap),
+            Some(false)
+        );
+        assert_eq!(
+            merged.theme.theme,
+            Some(crate::ThemeSelection::Static(ThemeName("One Dark".into())))
+        );
+
+        store.set_user_settings(r#"{
+            "theme": "One Dark", "profiles": {"editing": {"base": "default", "settings": {"helix_mode": true}}}
+        }"#, cx).expect("default-based profile");
+        let merged = store.merged_settings();
+        assert_eq!(merged.theme.theme, Some(crate::ThemeSelection::default()));
+        assert_eq!(merged.helix_mode, Some(true));
+        assert_eq!(merged.vim_mode, Some(false));
+    }
+
+    #[gpui::test]
+    fn test_legacy_ai_settings_are_read_but_inactive(cx: &mut App) {
+        let mut store = SettingsStore::new(cx, &default_settings());
+        let cached = SettingsStore::test(cx);
+        for defaults in [store.raw_default_settings(), cached.raw_default_settings()] {
+            assert!(defaults.agent_servers.is_some());
+            assert_eq!(
+                defaults
+                    .project
+                    .all_languages
+                    .defaults
+                    .show_edit_predictions,
+                Some(false)
+            );
+            assert_eq!(
+                defaults
+                    .editor
+                    .toolbar
+                    .as_ref()
+                    .and_then(|toolbar| toolbar.agent_review),
+                Some(false)
+            );
+            assert_eq!(
+                defaults
+                    .telemetry
+                    .as_ref()
+                    .and_then(|telemetry| telemetry.anthropic_retention),
+                Some(false)
+            );
+            assert_eq!(
+                defaults
+                    .vim
+                    .as_ref()
+                    .and_then(|vim| vim.show_edit_predictions_in_normal_mode),
+                Some(false)
+            );
+        }
+        let text = r#"{
+            "disable_ai": false, "agent": {"enabled": true},
+            "features": {"edit_prediction_provider": "copilot"}, "show_edit_predictions": true
+        }"#;
+        assert!(
+            store
+                .set_user_settings(text, cx)
+                .expect("legacy settings migrate in memory")
+        );
+        assert_eq!(store.last_user_settings_content.as_deref(), Some(text));
+        let user = &store.raw_user_settings().expect("user settings").content;
+        assert_eq!(
+            user.agent.as_ref().and_then(|agent| agent.enabled),
+            Some(true)
+        );
+        assert_eq!(
+            user.project
+                .all_languages
+                .edit_predictions
+                .as_ref()
+                .and_then(|settings| settings.provider),
+            Some(crate::EditPredictionProvider::Copilot)
+        );
+        let merged = store.merged_settings();
+        assert_eq!(merged.project.disable_ai, Some(true.into()));
+        assert_eq!(
+            merged.agent.as_ref().and_then(|agent| agent.enabled),
+            Some(false)
+        );
+        let languages = &merged.project.all_languages;
+        assert_eq!(languages.defaults.show_edit_predictions, Some(false));
+        assert_eq!(
+            languages
+                .edit_predictions
+                .as_ref()
+                .and_then(|settings| settings.provider),
+            Some(crate::EditPredictionProvider::None)
+        );
+        assert!(
+            store
+                .edits_for_update(text, |_| {})
+                .expect("settings edits")
+                .is_empty()
         );
     }
 
@@ -1935,7 +2305,7 @@ mod tests {
 
         assert_eq!(
             store.get::<AutoUpdateSetting>(None),
-            &AutoUpdateSetting { auto_update: true }
+            &AutoUpdateSetting { auto_update: false }
         );
         assert_eq!(
             store.get::<ItemSettings>(None).close_position,
@@ -1945,7 +2315,7 @@ mod tests {
         store
             .set_user_settings(
                 r#"{
-                    "auto_update": false,
+                    "auto_update": true,
                     "tabs": {
                       "close_position": "left"
                     }
@@ -1956,7 +2326,7 @@ mod tests {
 
         assert_eq!(
             store.get::<AutoUpdateSetting>(None),
-            &AutoUpdateSetting { auto_update: false }
+            &AutoUpdateSetting { auto_update: true }
         );
         assert_eq!(
             store.get::<ItemSettings>(None).close_position,
@@ -1987,7 +2357,7 @@ mod tests {
                 WorktreeId::from_usize(1),
                 LocalSettingsPath::InWorktree(rel_path("root2").into()),
                 LocalSettingsKind::Settings,
-                Some(r#"{ "tab_size": 9, "auto_update": true}"#),
+                Some(r#"{ "tab_size": 9, "auto_update": false}"#),
                 cx,
             )
             .unwrap();
@@ -2027,7 +2397,7 @@ mod tests {
                 worktree_id: WorktreeId::from_usize(1),
                 path: rel_path("root2/something")
             })),
-            &AutoUpdateSetting { auto_update: false }
+            &AutoUpdateSetting { auto_update: true }
         );
     }
 
@@ -2035,13 +2405,13 @@ mod tests {
     fn test_setting_store_assign_json_before_register(cx: &mut App) {
         let mut store = SettingsStore::new(cx, &test_settings());
         store
-            .set_user_settings(r#"{ "auto_update": false }"#, cx)
+            .set_user_settings(r#"{ "auto_update": true }"#, cx)
             .unwrap();
         store.register_setting::<AutoUpdateSetting>();
 
         assert_eq!(
             store.get::<AutoUpdateSetting>(None),
-            &AutoUpdateSetting { auto_update: false }
+            &AutoUpdateSetting { auto_update: true }
         );
     }
 
@@ -3420,11 +3790,9 @@ mod tests {
         Ok(())
     }
 
-    #[gpui::test]
-    fn test_agent_profile_tool_schema(cx: &mut App) {
-        SettingsStore::test(cx);
-
-        let schema = SettingsStore::json_schema(&SettingsJsonSchemaParams {
+    #[test]
+    fn test_account_free_defaults_and_schemas() -> Result<()> {
+        let params = SettingsJsonSchemaParams {
             language_names: &[],
             font_names: &[],
             theme_names: &[],
@@ -3434,35 +3802,87 @@ mod tests {
             action_documentation: &HashMap::default(),
             deprecations: &HashMap::default(),
             deprecation_messages: &HashMap::default(),
-        });
-        let tools = schema
-            .pointer("/$defs/AgentProfileContent/properties/tools")
-            .expect("agent profile tools schema should exist");
-        let properties = tools
-            .get("properties")
-            .and_then(Value::as_object)
-            .expect("agent profile tools should have named properties");
-        let boolean_schema = serde_json::json!({ "type": "boolean" });
-        for tool_schema in properties.values() {
-            assert_eq!(tool_schema, &boolean_schema);
+        };
+        let defaults: Value = crate::parse_json_with_comments(&default_settings())?;
+        let user = SettingsStore::json_schema(&params);
+        let project = SettingsStore::project_json_schema(&params);
+        assert_eq!(defaults["server_url"], "https://zed.dev");
+        assert_eq!(defaults["show_completions_on_input"], true);
+        for key in ["server_url", "call_hierarchy", "title_bar"] {
+            assert!(user["properties"].get(key).is_some(), "missing {key}");
         }
-        assert_eq!(tools.get("additionalProperties"), Some(&Value::Bool(false)));
-
-        let defaults: Value = crate::parse_json_with_comments(default_settings().as_ref())
-            .expect("default settings should parse");
-        for profile in ["write", "ask"] {
-            let path = format!("/agent/profiles/{profile}/tools");
-            let default_tools = defaults
-                .pointer(&path)
-                .and_then(Value::as_object)
-                .expect("built-in profile should have tools");
-            for tool_name in default_tools.keys() {
-                assert!(
-                    properties.contains_key(tool_name),
-                    "{profile} tool {tool_name} should be suggested in the schema"
-                );
+        let exported =
+            serde_json::to_value(SettingsStore::parse_default_settings(&default_settings())?)?;
+        for value in [defaults, user, project, exported] {
+            let json = serde_json::to_string(&value)?;
+            assert!(json.contains(r#""show_completions_on_input":"#));
+            for key in [
+                "show_sign_in",
+                "show_user_picture",
+                "show_user_menu",
+                "credentials_url",
+                "collaboration_panel",
+                "calls",
+                "audio",
+                "show_call_status_icon",
+                "include_channels",
+                "prevent_sharing_in_public_channels",
+            ] {
+                assert!(!json.contains(&format!(r#""{key}":"#)), "unexpected {key}");
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn test_desktop_settings_schema() -> Result<()> {
+        let params = SettingsJsonSchemaParams {
+            language_names: &[],
+            font_names: &[],
+            theme_names: &[],
+            icon_theme_names: &[],
+            lsp_adapter_names: &[],
+            action_names: &[],
+            action_documentation: &HashMap::default(),
+            deprecations: &HashMap::default(),
+            deprecation_messages: &HashMap::default(),
+        };
+        let schema = SettingsStore::json_schema(&params);
+        let wrap = schema
+            .pointer("/$defs/TabBarSettingsContent/properties/wrap")
+            .context("tab_bar.wrap schema")?;
+        assert_eq!(wrap["default"], false);
+        assert!(
+            wrap["type"] == "boolean" || wrap["type"] == serde_json::json!(["boolean", "null"])
+        );
+
+        let defaults: Value = crate::parse_json_with_comments(&default_settings())?;
+        for value in [
+            defaults,
+            schema,
+            SettingsStore::project_json_schema(&params),
+        ] {
+            let json = serde_json::to_string(&value)?;
+            for key in [
+                "agent",
+                "agent_servers",
+                "agent_review",
+                "agent_buffer_font_size",
+                "language_models",
+                "context_servers",
+                "context_server_timeout",
+                "copilot",
+                "anthropic_retention",
+                "disable_ai",
+                "edit_predictions",
+                "show_edit_predictions",
+                "show_edit_predictions_in_normal_mode",
+                "edit_predictions_disabled_in",
+            ] {
+                assert!(!json.contains(&format!(r#""{key}":"#)), "unexpected {key}");
+            }
+        }
+        Ok(())
     }
 
     #[gpui::test]
