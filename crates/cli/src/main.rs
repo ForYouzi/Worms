@@ -361,7 +361,8 @@ mod tests {
         let result = parse_path_with_position(path!("/non/existing/path.txt")).unwrap();
         assert_path_eq!(result, path!("/non/existing/path.txt"));
 
-        // Absolute path in cwd
+        // Other tests temporarily change the process directory inside with_cwd.
+        let _lock = CWD_LOCK.lock();
         let path = cwd().join(path!("non/existing/path.txt"));
         let expected = path.to_string_lossy().to_string();
         let result = parse_path_with_position(&expected).unwrap();
