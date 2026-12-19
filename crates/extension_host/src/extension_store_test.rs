@@ -778,6 +778,110 @@ async fn test_extension_store(cx: &mut TestAppContext) {
     });
 }
 
+#[test]
+fn extension_version_bounds() -> anyhow::Result<()> {
+    use release_channel::ReleaseChannel::{Dev, Nightly, Preview, Stable};
+    use semver::Version;
+
+    assert_eq!(
+        crate::schema_version_range(),
+        SchemaVersion(0)..=SchemaVersion(1)
+    );
+    let mut extension: cloud_api_types::ExtensionMetadata = serde_json::from_value(json!({
+        "id": "mixed", "name": "Mixed", "version": "1.0.0", "schema_version": 1,
+        "authors": [], "repository": "https://example.invalid", "wasm_api_version": "0.7.0",
+        "published_at": "2026-01-01T00:00:00Z", "download_count": 0,
+        "provides": ["language-servers", "context-servers"]
+    }))?;
+    for (channel, max_minor) in [(Stable, 7), (Preview, 7), (Dev, 8), (Nightly, 8)] {
+        assert_eq!(
+            crate::wasm_api_version_range(channel),
+            Version::new(0, 0, 1)..=Version::new(0, max_minor, 0)
+        );
+        assert!(crate::is_version_compatible(channel, &extension));
+    }
+    extension.manifest.wasm_api_version = Some("0.8.0".into());
+    assert!(!crate::is_version_compatible(Stable, &extension));
+    assert!(crate::is_version_compatible(Dev, &extension));
+    extension.manifest.schema_version = Some(2);
+    assert!(!crate::is_version_compatible(Dev, &extension));
+    Ok(())
+}
+
+#[gpui::test]
+async fn extension_registry_identity(cx: &mut TestAppContext) {
+    let result = check_registry_identity(cx).await;
+    assert!(result.is_ok(), "{result:?}");
+}
+
+async fn check_registry_identity(cx: &mut TestAppContext) -> anyhow::Result<()> {
+    use http_client::{HttpClient as _, RedirectPolicy, http::header::USER_AGENT};
+
+    init_test(cx);
+    let (store, _) = create_extension_store(cx);
+    let paths = Arc::new(Mutex::new(Vec::new()));
+    let client = FakeHttpClient::create({
+        let paths = paths.clone();
+        move |request| {
+            let paths = paths.clone();
+            async move {
+                let path = request.uri().path();
+                let identity = request.headers().get(USER_AGENT);
+                if path == "/unrelated" {
+                    assert!(identity.is_none());
+                } else {
+                    assert_eq!(
+                        identity.and_then(|value| value.to_str().ok()),
+                        Some("Zed/1.35.0")
+                    );
+                    assert_eq!(
+                        request.extensions().get::<RedirectPolicy>(),
+                        Some(&RedirectPolicy::FollowAll)
+                    );
+                }
+                paths.lock().push(path.to_string());
+                if path.ends_with("/download") {
+                    return Ok(Response::builder().status(404).body("unavailable".into())?);
+                }
+                Ok(Response::builder().body(r#"{"data":[]}"#.into())?)
+            }
+        }
+    });
+    store.update(cx, |store, _| store.http_client = client.clone());
+    client
+        .get("https://example.invalid/unrelated", ().into(), false)
+        .await?;
+    store
+        .update(cx, |store, cx| store.fetch_extensions(None, None, cx))
+        .await?;
+    store
+        .update(cx, |store, cx| {
+            store.fetch_extensions_with_update_available(cx)
+        })
+        .await?;
+    let result = store
+        .update(cx, |store, cx| {
+            store.upgrade_extension("mixed".into(), "1.0.0".into(), cx)
+        })
+        .await;
+    assert!(result.is_err_and(|error| error.to_string().contains("404")));
+    store.update(cx, |store, cx| {
+        store.install_latest_extension("mixed".into(), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        *paths.lock(),
+        [
+            "/unrelated",
+            "/extensions",
+            "/extensions/updates",
+            "/extensions/mixed/1.0.0/download",
+            "/extensions/mixed/download"
+        ]
+    );
+    Ok(())
+}
+
 #[gpui::test]
 async fn test_extension_store_with_test_extension(cx: &mut TestAppContext) {
     init_test(cx);
@@ -1000,6 +1104,20 @@ async fn test_extension_store_with_test_extension(cx: &mut TestAppContext) {
         },
     )
     .await;
+
+    extension_store.read_with(cx, |store, _| {
+        assert!(
+            store
+                .extension_manifest_for_id(test_extension_id)
+                .is_some_and(|manifest| {
+                    manifest.context_servers.contains_key("optional-context")
+                        && manifest.slash_commands.contains_key("optional-command")
+                        && manifest
+                            .language_servers
+                            .contains_key(&LanguageServerName("gleam".into()))
+                })
+        );
+    });
 
     let mut fake_servers = language_registry.register_fake_lsp_server(
         LanguageServerName("gleam".into()),
@@ -1286,6 +1404,15 @@ async fn test_extension_store_with_test_extension(cx: &mut TestAppContext) {
         .unwrap()
         .is_none()
     );
+
+    let uninstall = extension_store.update(cx, |store, cx| {
+        store.uninstall_extension(test_extension_id.into(), cx)
+    });
+    let result = await_or_timeout(&executor, "uninstalling mixed extension", 10, uninstall).await;
+    assert!(result.is_ok(), "{result:?}");
+    extension_store.read_with(cx, |store, _| {
+        assert!(store.extension_manifest_for_id(test_extension_id).is_none());
+    });
 }
 
 fn init_test(cx: &mut TestAppContext) {

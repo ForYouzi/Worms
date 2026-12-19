@@ -9,6 +9,9 @@ use semver::Version;
 
 const ZED_DOCS_URL: &str = "https://zed.dev/docs";
 
+/// Plugin compatibility tracks the upstream API, independently of Worms releases.
+pub const ZED_COMPATIBILITY_VERSION: &str = "1.35.0";
+
 /// stable | dev | nightly | preview
 pub static RELEASE_CHANNEL_NAME: LazyLock<String> = LazyLock::new(|| {
     if cfg!(debug_assertions) {

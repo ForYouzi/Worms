@@ -71,4 +71,4 @@ jobs:
         run: |
           features=()
           if [[ "$RUNNER_OS" == macOS ]]; then features=(--features gpui_platform/runtime_shaders); fi
-          cargo test --locked -p zed -p workspace -p settings -p cli -p install_cli "${features[@]}"
+          cargo test --locked -p zed -p workspace -p settings -p cli -p install_cli -p extension -p extension_host -p lsp -p release_channel "${features[@]}"
