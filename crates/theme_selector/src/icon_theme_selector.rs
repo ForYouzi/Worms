@@ -108,9 +108,11 @@ impl IconThemeSelectorDelegate {
         cx: &mut Context<IconThemeSelector>,
     ) -> Self {
         let theme_settings = ThemeSettings::get_global(cx);
-        let original_theme = theme_settings
+        let configured_theme = theme_settings
             .icon_theme
             .name(SystemAppearance::global(cx).0);
+        let original_theme =
+            IconThemeName(theme::canonical_icon_theme_name(&configured_theme.0).into());
 
         let registry = ThemeRegistry::global(cx);
         let mut themes = registry
@@ -570,6 +572,24 @@ mod tests {
                 .0
                 .to_string()
         })
+    }
+
+    #[gpui::test]
+    async fn legacy_icon_theme_is_selected_and_marked_current(cx: &mut TestAppContext) {
+        let (workspace, cx) = setup_workspace(cx).await;
+        cx.update(|_, cx| {
+            IconThemeSelectorDelegate::set_icon_theme(IconThemeName("Zed (Default)".into()), cx);
+        });
+        let picker = open_icon_theme_selector(&workspace, cx);
+
+        assert_eq!(selected_theme_name(&picker, cx), "Worms (Default)");
+        picker.read_with(cx, |picker, _| {
+            assert!(
+                picker
+                    .delegate
+                    .is_original_theme(picker.delegate.selected_index)
+            );
+        });
     }
 
     #[gpui::test]

@@ -6,9 +6,11 @@
 
 Open a folder, then press `Cmd+P` on macOS or `Ctrl+P` on Linux and Windows to find a file by name. Add Shift to open the command palette. These are the default shortcuts; a custom keymap can change them.
 
+Search for `worms: open settings` or `worms: open default settings` in the palette. Keymaps still use action names such as `zed::OpenSettings`. The built-in icon theme is **Worms (Default)**. Existing settings that use `Zed (Default)` still work.
+
 Use project search to find text across files. Split the editor to compare files side by side. Pin a tab to keep it apart from unpinned files. The back and forward buttons follow navigation history, not the order of tabs.
 
-A solid highlight with slanted ends marks the selected tab. In Apollo Dark it is gold. A dot marks unsaved changes.
+Every tab has slanted ends. Hovering highlights the same shape, including the close button. The selected tab has the strongest highlight, gold in Apollo Dark. A dot marks unsaved changes.
 
 Tab names show each file's Git status in color, so new, modified and conflicted files look different. A mark on the file icon shows errors and warnings. The selected tab keeps one color so its name stays readable on the highlight.
 
@@ -22,7 +24,7 @@ These tab settings are on by default:
 
 ## Wrap file tabs
 
-Enable **Wrap Tabs** in Settings, or add `"tab_bar": { "wrap": true }` to your settings file. Tabs wrap within each pane. The history arrows disappear, but keyboard navigation still works. Set `"wrap": false` to return to a single scrolling row.
+Tabs wrap within each pane by default. Wrapping hides the history arrows, but keyboard navigation still works. For a single scrolling row, turn off **Wrap Tabs** in Settings or add `"tab_bar": { "wrap": false }` to your settings file.
 
 When the rows fill up, scroll through the tabs or use **Show All Tabs** to search across panes.
 
@@ -30,7 +32,7 @@ When the rows fill up, scroll through the tabs or use **Show All Tabs** to searc
 
 Worms follows the system appearance with Apollo Dark and Apollo Light. Use the theme selector to choose another theme.
 
-The UI defaults to Rec Sans Mt.Baker at size 13. The editor defaults to Rec Mono St.Helens at size 14. The terminal inherits the editor’s font and size. Your explicit settings take precedence. If a glyph is missing, Worms uses the platform’s fallback fonts.
+Worms ships without fonts. The editor uses Rec Mono St.Helens at size 14 if installed. Otherwise it uses the system monospace font, such as Menlo on macOS or Consolas on Windows. The interface uses Rec Sans Mt.Baker at size 13 if installed, or the system UI font. The terminal inherits the editor’s font and size. Your explicit settings take precedence. If a glyph is missing, Worms uses the platform’s fallback fonts.
 
 Worms shows a merge conflict indicator by default. Set `"git": { "show_merge_conflict_indicator": false }` to hide it. You can still review and resolve conflicts in the Git panel.
 
@@ -50,3 +52,7 @@ Vim mode is on by default. Set `"vim_mode": false` to turn it off. Open **Open K
 ```
 
 Save the file, focus the editor and press Escape, then `;`. Insert mode still types a semicolon. Remove the binding to restore repeat-find. Add more bindings to the same object for other Normal-mode shortcuts.
+
+## Share support details
+
+Run `worms: about` or choose **About Worms**. The window shows the version, commit SHA, release channel, OS name and version, CPU architecture, and paths to the config folder, log file, data folder and extensions folder. **Copy Details** copies the same text to the clipboard, not the contents of those files. Check paths for private information before sharing.

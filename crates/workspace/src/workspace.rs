@@ -11308,9 +11308,9 @@ pub struct OpenChannelNotesById {
 actions!(
     zed,
     [
-        /// Opens the Zed log file.
+        /// Opens the Worms log file.
         OpenLog,
-        /// Reveals the Zed log file in the system file manager.
+        /// Reveals the Worms log file in the system file manager.
         RevealLogInFileManager
     ]
 );
@@ -11564,7 +11564,7 @@ pub fn join_channel(
                         let detail: SharedString = match err.error_code() {
                             ErrorCode::SignedOut => "Please sign in to continue.".into(),
                             ErrorCode::UpgradeRequired => concat!(
-                                "Your are running an unsupported version of Zed. ",
+                                "You are running an unsupported version of Worms. ",
                                 "Please update to continue."
                             )
                             .into(),

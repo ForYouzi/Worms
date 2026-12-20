@@ -787,10 +787,10 @@ impl Item for Editor {
                         .read(cx)
                         .display_status_for_buffer_id(buffer_id, cx)?;
 
-                    Some(entry_git_aware_label_color(
+                    Some(git_aware_label_color(
                         status.summary(),
                         entry.is_ignored,
-                        params.selected,
+                        params.text_color(),
                     ))
                 })
                 .unwrap_or_else(|| params.text_color())
@@ -830,7 +830,7 @@ impl Item for Editor {
                     )
                 })
                 .single_line()
-                .color(label_color)
+                .color(params.content_color(label_color, cx))
                 .when(params.strip_color.is_some(), |label| label.buffer_font(cx))
                 .when(params.truncate_title_middle, |this| {
                     this.truncate_middle().flex_1()
@@ -846,7 +846,7 @@ impl Item for Editor {
                         .when(params.truncate_title_middle, |this| {
                             this.truncate_start().flex_shrink()
                         })
-                        .color(params.selected_color().unwrap_or(Color::Muted)),
+                        .color(params.content_color(Color::Muted, cx)),
                 )
             })
             .into_any_element()
@@ -2265,6 +2265,11 @@ pub fn entry_diagnostic_aware_icon_decoration_and_color(
 }
 
 pub fn entry_git_aware_label_color(git_status: GitSummary, ignored: bool, selected: bool) -> Color {
+    git_aware_label_color(git_status, ignored, entry_label_color(selected))
+}
+
+/// Use the caller's normal label color when no Git status applies.
+pub fn git_aware_label_color(git_status: GitSummary, ignored: bool, fallback: Color) -> Color {
     let tracked = git_status.index + git_status.worktree;
     if git_status.conflict > 0 {
         Color::Conflict
@@ -2277,7 +2282,7 @@ pub fn entry_git_aware_label_color(git_status: GitSummary, ignored: bool, select
     } else if ignored {
         Color::Ignored
     } else {
-        entry_label_color(selected)
+        fallback
     }
 }
 
@@ -2622,6 +2627,36 @@ mod tests {
     use util::{path, paths::PathWithPosition, rel_path::RelPath};
     use workspace::item::ItemHandle as _;
     use workspace::path_link::{OpenTarget, OpenTargetFoundBy};
+
+    #[test]
+    fn git_aware_tab_labels_keep_the_strip_ink_for_clean_files() {
+        let mut params = TabContentParams {
+            strip_color: Some(Color::Default),
+            ..Default::default()
+        };
+        assert_eq!(
+            git_aware_label_color(GitSummary::UNCHANGED, false, params.text_color()),
+            Color::Default
+        );
+        params.strip_color = Some(Color::Hidden);
+        assert_eq!(
+            git_aware_label_color(GitSummary::UNCHANGED, false, params.text_color()),
+            Color::Hidden
+        );
+        assert_eq!(
+            git_aware_label_color(GitSummary::UNTRACKED, false, params.text_color()),
+            Color::Created
+        );
+        assert_eq!(
+            git_aware_label_color(GitSummary::CONFLICT, false, params.text_color()),
+            Color::Conflict
+        );
+        params.strip_color = None;
+        assert_eq!(
+            git_aware_label_color(GitSummary::UNCHANGED, false, params.text_color()),
+            Color::Muted
+        );
+    }
 
     #[gpui::test]
     fn test_read_only_toggle_requires_singleton_buffer(cx: &mut gpui::TestAppContext) {

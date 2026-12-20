@@ -1,9 +1,9 @@
-// Zed keymap
+// Worms keymap
 //
-// For information on binding keys, see the Zed
+// For information on binding keys, see the upstream
 // documentation: https://zed.dev/docs/key-bindings
 //
-// To see the default key bindings run `zed: open default keymap`
+// To see the default key bindings run `worms: open default keymap`
 // from the command palette.
 [
   {

@@ -728,14 +728,14 @@ impl settings::Settings for ThemeSettings {
         Self {
             ui_font_size: clamp_font_size(content.ui_font_size.unwrap().into_gpui()),
             ui_font: Font {
-                family: content.ui_font_family.clone().unwrap().into_gpui(),
+                family: settings::ui_font_family(content.ui_font_family.as_ref().unwrap()),
                 features: content.ui_font_features.clone().unwrap().into_gpui(),
                 fallbacks: font_fallbacks_from_settings(content.ui_font_fallbacks.clone()),
                 weight: content.ui_font_weight.unwrap().into_gpui(),
                 style: Default::default(),
             },
             buffer_font: Font {
-                family: content.buffer_font_family.clone().unwrap().into_gpui(),
+                family: settings::buffer_font_family(content.buffer_font_family.as_ref().unwrap()),
                 features: content.buffer_font_features.clone().unwrap().into_gpui(),
                 fallbacks: font_fallbacks_from_settings(content.buffer_font_fallbacks.clone()),
                 weight: content.buffer_font_weight.unwrap().into_gpui(),

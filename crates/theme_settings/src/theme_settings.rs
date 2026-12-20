@@ -501,6 +501,7 @@ mod tests {
         name: &'static str,
         appearance: Appearance,
         canvas: &'static str,
+        inactive_tab_fill: &'static str,
         active_tab_fill: &'static str,
         active_tab_ink: &'static str,
         text_primary: &'static str,
@@ -522,6 +523,7 @@ mod tests {
         name: "Apollo Dark",
         appearance: Appearance::Dark,
         canvas: "#141617",
+        inactive_tab_fill: "#242323",
         active_tab_fill: "#fab529",
         active_tab_ink: "#141617",
         text_primary: "#cfbc97",
@@ -549,6 +551,7 @@ mod tests {
         name: "Apollo Light",
         appearance: Appearance::Light,
         canvas: "#f9f5d7",
+        inactive_tab_fill: "#f2e5bc",
         active_tab_fill: "#8a5200",
         active_tab_ink: "#ffffff",
         text_primary: "#3c3836",
@@ -763,7 +766,7 @@ mod tests {
                 (
                     "tab.inactive_background",
                     colors.tab_inactive_background,
-                    palette.canvas,
+                    palette.inactive_tab_fill,
                 ),
                 (
                     "tab.active_background",
@@ -872,10 +875,10 @@ mod tests {
                     MINIMUM_TEXT_CONTRAST,
                 ),
                 (
-                    "inactive tab text.placeholder",
-                    colors.text_placeholder,
+                    "inactive tab on tab bar",
                     colors.tab_inactive_background,
-                    MINIMUM_TEXT_CONTRAST,
+                    colors.tab_bar_background,
+                    1.1,
                 ),
                 (
                     "active tab on tab bar",
@@ -889,6 +892,24 @@ mod tests {
                 ensure!(
                     ratio >= minimum,
                     "{}: {role} contrast {ratio:.2}",
+                    palette.name
+                );
+            }
+            let inactive = colors.tab_inactive_background;
+            for (role, ink) in [
+                ("text", colors.text),
+                ("icon", colors.icon),
+                ("icon.muted", colors.icon_muted),
+                ("error", status.error),
+                ("info", status.info),
+                ("created", status.created),
+                ("modified", status.modified),
+                ("conflict", status.conflict),
+            ] {
+                let ratio = contrast_ratio(composite(ink, inactive), inactive.into());
+                ensure!(
+                    ratio >= MINIMUM_TEXT_CONTRAST,
+                    "{}: inactive tab {role} contrast {ratio:.2}",
                     palette.name
                 );
             }

@@ -31,6 +31,19 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn('worms', [binary['name'] for binary in MANIFEST['bin']])
         self.assertEqual(package['metadata']['bundle-stable']['identifier'], 'org.worms.editor')
 
+    def test_stripped_release_without_bundled_fonts(self):
+        profiles = tomllib.loads((ROOT / 'Cargo.toml').read_text())['profile']
+        profile = profiles['release']
+        self.assertEqual(profiles['release-fast'].get('strip', profile.get('strip')), 'none')
+        self.assertEqual(profile.get('strip'), 'symbols')
+        self.assertEqual(profile['debug'], 0)
+        self.assertEqual(profile['codegen-units'], 1)
+        self.assertEqual(profile.get('package', {}).get('zed', {}).get('codegen-units', 1), 1)
+        workflow = (ROOT / '.github/workflows/release.yml').read_text()
+        self.assertIn('cargo build --locked --release -p zed --bin worms -p cli --bin cli', workflow)
+        self.assertNotIn('CARGO_PROFILE_RELEASE_', workflow)
+        self.assertFalse((ROOT / 'assets/fonts/rec-mountain').exists())
+
     def test_inline_logo_size(self):
         import xml.etree.ElementTree as xml
         logo = xml.parse(ROOT / 'assets/images/worms.svg').getroot()
@@ -223,7 +236,7 @@ class ReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             source = root / 'source'
-            build = source / 'target/release-fast'
+            build = source / 'target/release'
             build.mkdir(parents=True)
             for binary in ['worms', 'cli']:
                 path = build / binary
@@ -246,9 +259,9 @@ class ReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder)
             for name in ['LICENSE-APACHE', 'LICENSE-GPL', 'assets/licenses.md',
-                         'crates/zed/resources/windows/app-icon.ico', 'target/release-fast/worms.exe',
-                         'target/release-fast/cli.exe', 'target/release-fast/conpty.dll',
-                         'target/release-fast/x64/OpenConsole.exe', 'target/release-fast/arm64/OpenConsole.exe']:
+                         'crates/zed/resources/windows/app-icon.ico', 'target/release/worms.exe',
+                         'target/release/cli.exe', 'target/release/conpty.dll',
+                         'target/release/x64/OpenConsole.exe', 'target/release/arm64/OpenConsole.exe']:
                 path = source / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('fixture')
@@ -261,7 +274,7 @@ class ReleaseTests(unittest.TestCase):
                     for name in ['Worms.exe', 'bin/ww.exe', 'Worms.ico', 'licenses.md', 'conpty.dll',
                                  'x64/OpenConsole.exe', 'arm64/OpenConsole.exe']:
                         self.assertIn(f'Worms/{name}', stream.namelist())
-                (source / 'target/release-fast/conpty.dll').unlink()
+                (source / 'target/release/conpty.dll').unlink()
                 with self.assertRaises(FileNotFoundError):
                     release['package']('windows-x86_64', TAG)
 
@@ -269,7 +282,7 @@ class ReleaseTests(unittest.TestCase):
     def test_macos_package(self):
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder)
-            build = source / 'target/release-fast'
+            build = source / 'target/release'
             build.mkdir(parents=True)
             for name in ('LICENSE-APACHE', 'LICENSE-GPL', 'crates/zed/resources/app-icon@2x.png'):
                 (source / name).parent.mkdir(parents=True, exist_ok=True)

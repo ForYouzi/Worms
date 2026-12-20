@@ -2982,9 +2982,9 @@ impl Editor {
             cx,
             |e, _, _| match e.error_code() {
                 ErrorCode::RemoteUpgradeRequired => Some(format!(
-                "The remote instance of Zed does not support this yet. It must be upgraded to {}",
-                e.error_tag("required").unwrap_or("the latest version")
-            )),
+                    "The remote server does not support this yet. It must be upgraded to {}",
+                    e.error_tag("required").unwrap_or("the latest version")
+                )),
                 _ => None,
             },
         );
@@ -3068,9 +3068,9 @@ impl Editor {
         .detach_and_prompt_err("Failed to create buffer", window, cx, |e, _, _| {
             match e.error_code() {
                 ErrorCode::RemoteUpgradeRequired => Some(format!(
-                "The remote instance of Zed does not support this yet. It must be upgraded to {}",
-                e.error_tag("required").unwrap_or("the latest version")
-            )),
+                    "The remote server does not support this yet. It must be upgraded to {}",
+                    e.error_tag("required").unwrap_or("the latest version")
+                )),
                 _ => None,
             }
         });
@@ -9022,7 +9022,6 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Entity<Self> {
         const MINIMAP_FONT_WEIGHT: gpui::FontWeight = gpui::FontWeight::BLACK;
-        const MINIMAP_FONT_FAMILY: SharedString = SharedString::new_static("Rec Mono St.Helens");
 
         let mut minimap = Editor::new_internal(
             EditorMode::Minimap {
@@ -9045,7 +9044,6 @@ impl Editor {
         minimap.set_text_style_refinement(TextStyleRefinement {
             font_size: Some(MINIMAP_FONT_SIZE),
             font_weight: Some(MINIMAP_FONT_WEIGHT),
-            font_family: Some(MINIMAP_FONT_FAMILY),
             ..Default::default()
         });
         minimap.update_minimap_configuration(minimap_settings, cx);

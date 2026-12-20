@@ -88,7 +88,10 @@ impl settings::Settings for TerminalSettings {
             shell: settings_shell_to_task_shell(project_content.shell.unwrap()),
             working_directory: project_content.working_directory.unwrap(),
             font_size: user_content.font_size.map(|s| s.into_gpui()),
-            font_family: user_content.font_family,
+            font_family: user_content
+                .font_family
+                .as_ref()
+                .map(|family| FontFamilyName(settings::buffer_font_family(family).into())),
             font_fallbacks: user_content.font_fallbacks.map(|fallbacks| {
                 FontFallbacks::from_fonts(
                     fallbacks

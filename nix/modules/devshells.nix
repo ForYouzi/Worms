@@ -82,11 +82,6 @@
             "TARGET_DIR"
           ])
           // {
-            # note: different than `$FONTCONFIG_FILE` in `build.nix` – this refers to relative paths
-            # outside the nix store instead of to `$src`
-            FONTCONFIG_FILE = pkgs.makeFontsConf {
-              fontDirectories = [ "./assets/fonts/rec-mountain" ];
-            };
             PROTOC = "${pkgs.protobuf}/bin/protoc";
 
             ZED_ZSTD_MUSL_LIB = "${pkgs.pkgsCross.musl64.pkgsStatic.zstd.out}/lib";

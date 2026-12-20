@@ -2111,7 +2111,7 @@ mod tests {
         assert_eq!(telemetry, &crate::TelemetrySettingsContent::default());
         assert_eq!(
             defaults.tab_bar.as_ref().and_then(|tabs| tabs.wrap),
-            Some(false)
+            Some(true)
         );
         assert_eq!(defaults.theme.theme, Some(crate::ThemeSelection::default()));
         assert_eq!(defaults.theme.ui_font_size, Some(crate::FontSize(13.0)));
@@ -2136,7 +2136,7 @@ mod tests {
         store
             .set_user_settings(
                 r#"{
-            "vim_mode": false, "tab_bar": {"wrap": true}, "theme": "One Dark",
+            "vim_mode": false, "tab_bar": {"wrap": false}, "theme": "One Dark",
             "ui_font_size": 17, "buffer_font_size": 18, "buffer_line_height": "standard"
         }"#,
                 cx,
@@ -2146,7 +2146,7 @@ mod tests {
         assert_eq!(merged.vim_mode, Some(false));
         assert_eq!(
             merged.tab_bar.as_ref().and_then(|tabs| tabs.wrap),
-            Some(true)
+            Some(false)
         );
         assert_eq!(
             merged.theme.theme,
@@ -2176,7 +2176,7 @@ mod tests {
                 .tab_bar
                 .as_ref()
                 .and_then(|tabs| tabs.wrap),
-            Some(false)
+            Some(true)
         );
     }
 
@@ -3738,12 +3738,19 @@ mod tests {
     #[test]
     fn test_virtual_font_names_are_resolved() {
         let system = SharedString::new_static("System Font");
+        let mono = if cfg!(target_os = "macos") {
+            "Menlo"
+        } else if cfg!(target_os = "windows") {
+            "Consolas"
+        } else {
+            "DejaVu Sans Mono"
+        };
         let resolutions = [
             (".SystemUIFont", "System Font"),
-            (".ZedMono", "Rec Mono St.Helens"),
-            (".ZedSans", "Rec Sans Mt.Baker"),
-            ("Zed Plex Mono", "Rec Mono St.Helens"),
-            ("Zed Plex Sans", "Rec Sans Mt.Baker"),
+            (".ZedMono", mono),
+            (".ZedSans", "System Font"),
+            ("Zed Plex Mono", mono),
+            ("Zed Plex Sans", "System Font"),
         ];
         assert_eq!(resolutions.map(|(name, _)| name), VIRTUAL_FONT_NAMES);
         let overrides = ["Lilex", "IBM Plex Sans", "Custom Font"];
@@ -3858,7 +3865,7 @@ mod tests {
         let wrap = schema
             .pointer("/$defs/TabBarSettingsContent/properties/wrap")
             .context("tab_bar.wrap schema")?;
-        assert_eq!(wrap["default"], false);
+        assert_eq!(wrap["default"], true);
         assert!(
             wrap["type"] == "boolean" || wrap["type"] == serde_json::json!(["boolean", "null"])
         );

@@ -48,7 +48,6 @@ pub fn main() {
         language_registry.set_theme(cx.theme().clone());
         let language_registry = Arc::new(language_registry);
         languages::init(language_registry.clone(), fs, node_runtime, cx);
-        Assets.load_fonts(cx).unwrap();
 
         cx.activate(true);
         cx.open_window(WindowOptions::default(), move |_, cx| {
@@ -74,16 +73,16 @@ impl Render for MarkdownExample {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let markdown_style = MarkdownStyle {
             base_text_style: gpui::TextStyle {
-                font_family: "Rec Sans Mt.Baker".into(),
+                font_family: theme::theme_settings(cx).ui_font(cx).family.clone(),
                 color: cx.theme().colors().terminal_ansi_black,
                 ..Default::default()
             },
             code_block: StyleRefinement::default()
-                .font_family("Rec Mono St.Helens")
+                .font_family(theme::theme_settings(cx).buffer_font(cx).family.clone())
                 .m(rems(1.))
                 .bg(rgb(0xAAAAAAA)),
             inline_code: gpui::TextStyleRefinement {
-                font_family: Some("Rec Mono St.Helens".into()),
+                font_family: Some(theme::theme_settings(cx).buffer_font(cx).family.clone()),
                 color: Some(cx.theme().colors().editor_foreground),
                 background_color: Some(cx.theme().colors().editor_background),
                 ..Default::default()

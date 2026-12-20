@@ -145,7 +145,7 @@ def mac_bundle(contents, tag):
 
 
 def package(target, tag):
-    build = ROOT / 'target/release-fast'
+    build = ROOT / 'target/release'
     output = ROOT / 'dist'
     output.mkdir(exist_ok=True)
     archive = output / filename(target, tag)

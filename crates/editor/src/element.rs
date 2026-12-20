@@ -11797,6 +11797,31 @@ mod tests {
         assert_eq!(slot(9..12, 0.0..9.5, &[9], &[]), Some((9.0, Top)));
     }
 
+    #[gpui::test]
+    fn minimap_tracks_buffer_font_changes(cx: &mut TestAppContext) {
+        init_test(cx, |_| {});
+        let full = cx.add_window(|window, cx| {
+            let buffer = MultiBuffer::build_simple("code", cx);
+            Editor::new(EditorMode::full(), buffer, None, window, cx)
+        });
+        let minimap = full
+            .update(cx, |editor, window, cx| {
+                editor.initialize_new_minimap(EditorSettings::get_global(cx).minimap, window, cx)
+            })
+            .expect("create minimap");
+        cx.update(|cx| {
+            settings::SettingsStore::update_global(cx, |store, cx| {
+                store.update_user_settings(cx, |settings| {
+                    settings.theme.buffer_font_family = Some("Custom Mono".to_string().into());
+                });
+            });
+            assert_eq!(
+                minimap.read(cx).create_style(cx).text.font_family.as_str(),
+                "Custom Mono"
+            );
+        });
+    }
+
     // Regression test for https://github.com/zed-industries/zed/issues/65453.
     #[gpui::test]
     fn test_highlight_underlines_are_only_hidden_in_minimap(cx: &mut TestAppContext) {

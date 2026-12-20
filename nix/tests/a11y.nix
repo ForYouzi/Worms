@@ -88,7 +88,7 @@ let
         env = {
           ZSTD_SYS_USE_PKG_CONFIG = true;
           FONTCONFIG_FILE = pkgs.makeFontsConf {
-            fontDirectories = [ ../../assets/fonts/rec-mountain ];
+            fontDirectories = [ pkgs.dejavu_fonts ];
           };
         };
 

@@ -1337,51 +1337,47 @@ fn open_about_window(cx: &mut App) {
         ok_entry: NavigableEntry,
         copy_entry: NavigableEntry,
         app_icon: Arc<Image>,
-        message: SharedString,
-        commit: Option<SharedString>,
-        full_version: SharedString,
+        details: SharedString,
     }
 
     impl AboutWindow {
-        fn new(cx: &mut Context<Self>) -> Self {
+        fn new(os_version: String, cx: &mut Context<Self>) -> Self {
             let release_channel = ReleaseChannel::global(cx);
-            let release_channel_name = release_channel.display_name();
-            let full_version: SharedString = AppVersion::global(cx).to_string().into();
-            let version = env!("CARGO_PKG_VERSION");
-
-            let debug = if cfg!(debug_assertions) {
-                " (debug)"
-            } else {
-                ""
-            };
-            let message: SharedString = format!("{release_channel_name} {version}{debug}").into();
+            let channel = release_channel.dev_name();
+            let version = AppVersion::global(cx);
             let commit = AppCommitSha::try_global(cx)
                 .map(|sha| sha.full())
-                .filter(|commit| !commit.is_empty())
-                .map(SharedString::from);
+                .filter(|sha| !sha.is_empty())
+                .unwrap_or_else(|| "unknown".into());
+            let details = format!(
+                "Worms {version}\n\
+                 Commit: {commit}\n\
+                 Channel: {channel}\n\
+                 OS: {} {os_version}\n\
+                 Architecture: {}\n\
+                 Config folder: {}\n\
+                 Log file: {}\n\
+                 Data folder: {}\n\
+                 Extensions folder: {}",
+                client::telemetry::os_name(cx),
+                std::env::consts::ARCH,
+                paths::config_dir().display(),
+                paths::log_file().display(),
+                paths::data_dir().display(),
+                paths::extensions_dir().display(),
+            );
 
             Self {
                 focus_handle: cx.focus_handle(),
                 ok_entry: NavigableEntry::focusable(cx),
                 copy_entry: NavigableEntry::focusable(cx),
                 app_icon: about_window_icon(release_channel),
-                message,
-                commit,
-                full_version,
+                details: details.into(),
             }
         }
 
         fn copy_details(&self, window: &mut Window, cx: &mut Context<Self>) {
-            let content = match self.commit.as_ref() {
-                Some(commit) => {
-                    format!(
-                        "{}\nCommit: {}\nVersion: {}",
-                        self.message, commit, self.full_version
-                    )
-                }
-                None => format!("{}\nVersion: {}", self.message, self.full_version),
-            };
-            cx.write_to_clipboard(ClipboardItem::new_string(content));
+            cx.write_to_clipboard(ClipboardItem::new_string(self.details.to_string()));
             window.remove_window();
         }
     }
@@ -1405,29 +1401,20 @@ fn open_about_window(cx: &mut App) {
                     .p_4()
                     .when(cfg!(target_os = "macos"), |this| this.pt_10())
                     .gap_4()
-                    .text_center()
-                    .justify_between()
+                    .items_center()
+                    .child(img(self.app_icon.clone()).size_12().flex_none())
                     .child(
-                        v_flex()
+                        div()
+                            .id("about-details")
                             .w_full()
-                            .gap_2()
-                            .items_center()
-                            .child(img(self.app_icon.clone()).size_16().flex_none())
-                            .child(Headline::new(self.message.clone()))
-                            .when_some(self.commit.clone(), |this, commit| {
-                                this.child(
-                                    Label::new("Commit")
-                                        .color(Color::Muted)
-                                        .size(LabelSize::XSmall),
-                                )
-                                .child(Label::new(commit).size(LabelSize::Small))
-                            })
-                            .child(
-                                Label::new("Version")
-                                    .color(Color::Muted)
-                                    .size(LabelSize::XSmall),
-                            )
-                            .child(Label::new(self.full_version.clone()).size(LabelSize::Small)),
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_scroll()
+                            .text_sm()
+                            .child(gpui::Text::new(
+                                "support-details".into(),
+                                self.details.clone(),
+                            )),
                     )
                     .child(
                         h_flex()
@@ -1461,7 +1448,7 @@ fn open_about_window(cx: &mut App) {
                                         },
                                     ))
                                     .child(
-                                        Button::new("copy", "Copy")
+                                        Button::new("copy", "Copy Details")
                                             .full_width()
                                             .style(ButtonStyle::Tinted(TintColor::Accent))
                                             .toggle_state(copy_is_focused)
@@ -1505,36 +1492,37 @@ fn open_about_window(cx: &mut App) {
     cx.set_global(PendingAboutWindow);
 
     let window_size = Size {
-        width: px(440.),
-        height: px(300.),
+        width: px(560.),
+        height: px(420.),
     };
     let display_id = cx.active_display().map(|display| display.id());
 
-    let open_window = cx.open_window(
-        WindowOptions {
-            titlebar: Some(TitlebarOptions {
-                title: Some("About Worms".into()),
-                appears_transparent: true,
-                traffic_light_position: Some(point(px(12.), px(12.))),
-            }),
-            window_bounds: Some(WindowBounds::centered(display_id, window_size, cx)),
-            display_id,
-            is_resizable: false,
-            is_minimizable: false,
-            kind: WindowKind::Floating,
-            app_id: Some(ReleaseChannel::global(cx).app_id().to_owned()),
-            ..Default::default()
-        },
-        |window, cx| {
-            let about_window = cx.new(AboutWindow::new);
-            let focus_handle = about_window.read(cx).ok_entry.focus_handle.clone();
-            window.activate_window();
-            focus_handle.focus(window, cx);
-            about_window
-        },
-    );
+    let options = WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some("About Worms".into()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(12.), px(12.))),
+        }),
+        window_bounds: Some(WindowBounds::centered(display_id, window_size, cx)),
+        display_id,
+        is_resizable: false,
+        is_minimizable: false,
+        kind: WindowKind::Floating,
+        app_id: Some(ReleaseChannel::global(cx).app_id().to_owned()),
+        ..Default::default()
+    };
+    let os_version = cx.background_spawn(async { client::telemetry::os_version() });
     cx.spawn(async move |cx| {
-        let result = open_window.await;
+        let os_version = os_version.await;
+        let result = cx
+            .open_window(options, move |window, cx| {
+                let about_window = cx.new(|cx| AboutWindow::new(os_version, cx));
+                let focus_handle = about_window.read(cx).ok_entry.focus_handle.clone();
+                window.activate_window();
+                focus_handle.focus(window, cx);
+                about_window
+            })
+            .await;
         cx.update(|cx| {
             cx.remove_global::<PendingAboutWindow>();
         });
@@ -2284,7 +2272,7 @@ fn open_worktree_setup_tasks_file(
     // Kept harmless on purpose: tasks with the `create_worktree` hook run automatically
     // when a worktree is created, so the example must be safe to save unedited.
     const WORKTREE_SETUP_TASK_EXAMPLE: &str = r#"  {
-    // Runs automatically after Zed creates a new git worktree.
+    // Runs automatically after Worms creates a new Git worktree.
     // $ZED_WORKTREE_ROOT is the new worktree's root directory, and
     // $ZED_MAIN_GIT_WORKTREE is the original repository's working directory.
     "label": "Set up new worktree",
@@ -6155,20 +6143,28 @@ mod tests {
         });
     }
 
+    #[test]
+    fn worms_bundled_settings_and_keymap_help() {
+        use clap::CommandFactory;
+
+        let help = crate::Args::command().render_long_help().to_string();
+        assert!(help.contains("Application Support/Worms"));
+        assert!(!help.contains("zed: "));
+        let defaults = settings::default_settings();
+        assert!(defaults.contains(r#""icon_theme": "Worms (Default)""#));
+        assert!(!defaults.contains("zed: "));
+        assert!(settings::initial_user_settings_content().contains("Worms"));
+        assert!(settings::initial_keymap_content().contains("worms: open default keymap"));
+        for platform in ["linux", "windows"] {
+            let keymap =
+                asset_str::<settings::SettingsAssets>(&format!("keymaps/default-{platform}.json"));
+            assert!(keymap.contains(r#"["app_menu::OpenApplicationMenu", "Worms"]"#));
+        }
+    }
+
     #[gpui::test]
     fn test_bundled_settings_and_themes(cx: &mut App) {
-        cx.text_system()
-            .add_fonts(vec![
-                Assets
-                    .load("fonts/rec-mountain/RecMonoSt.Helens-Regular.ttf")
-                    .unwrap()
-                    .unwrap(),
-                Assets
-                    .load("fonts/rec-mountain/RecSansMt.Baker-Regular.ttf")
-                    .unwrap()
-                    .unwrap(),
-            ])
-            .unwrap();
+        assert!(Assets.list("fonts/").unwrap().is_empty());
         let themes = ThemeRegistry::default();
         settings::init(cx);
         theme_settings::init(theme::LoadThemes::JustBase, cx);
@@ -6182,6 +6178,60 @@ mod tests {
             }
         }
         assert!(has_default_theme);
+    }
+
+    #[gpui::test]
+    fn worms_legacy_about_keymap_opens_and_copies_displayed_details(cx: &mut TestAppContext) {
+        let _app_state = init_test(cx);
+        cx.update(|cx| {
+            init(cx);
+            release_channel::init_test(Version::new(1, 2, 3), ReleaseChannel::Stable, cx);
+            AppCommitSha::set_global(AppCommitSha::new("0123456789abcdef".into()), cx);
+            cx.bind_keys(settings::KeymapFile::load_panic_on_failure(
+                r#"[{"bindings": {"ctrl-alt-a": "zed::About"}}]"#,
+                cx,
+            ));
+        });
+        let source = cx.add_empty_window();
+        let original = source.update(|window, _| window.window_handle());
+        source.simulate_keystrokes("ctrl-alt-a");
+        cx.run_until_parked();
+        let about = cx
+            .windows()
+            .into_iter()
+            .find(|w| *w != original)
+            .expect("About window");
+        let mut view = gpui::VisualTestContext::from_window(about, cx);
+        view.simulate_accessibility_activation();
+        view.update(|window, _| window.refresh());
+        view.run_until_parked();
+        let shown = view.update(|window, _| {
+            window
+                .last_a11y_tree_update()
+                .expect("About accessibility tree")
+                .nodes
+                .iter()
+                .find_map(|(_, node)| node.value().filter(|text| text.starts_with("Worms ")))
+                .map(str::to_owned)
+        });
+        view.dispatch_action(menu::SelectNext);
+        view.dispatch_action(menu::Confirm);
+        let copied = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .expect("About details");
+        let expected = format!(
+            "Worms 1.2.3\nCommit: 0123456789abcdef\nChannel: stable\nOS: {} {}\nArchitecture: {}\nConfig folder: {}\nLog file: {}\nData folder: {}\nExtensions folder: {}",
+            cx.read(client::telemetry::os_name),
+            client::telemetry::os_version(),
+            std::env::consts::ARCH,
+            paths::config_dir().display(),
+            paths::log_file().display(),
+            paths::data_dir().display(),
+            paths::extensions_dir().display(),
+        );
+        assert_eq!(copied, expected);
+        assert_eq!(shown.as_deref(), Some(copied.as_str()));
     }
 
     #[gpui::test]

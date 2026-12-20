@@ -134,7 +134,7 @@ pub struct TabContentParams {
     /// even when the pane loses focus. Pickers leave it unset.
     pub strip_color: Option<Color>,
     pub preview: bool,
-    /// Dim unselected tabs when the pane lacks focus, even with a strip color.
+    /// Dim unselected items when there is no contrast-checked strip color.
     pub deemphasized: bool,
     /// Maximum character length for the title. None = use the item's own default (typically MAX_TAB_TITLE_LEN).
     pub max_title_len: Option<usize>,
@@ -146,12 +146,21 @@ impl TabContentParams {
         self.strip_color.filter(|_| self.selected)
     }
 
+    /// Preserve picker colors, and check semantic labels and icons against the tab fill.
+    pub fn content_color(&self, preferred: Color, cx: &App) -> Color {
+        match self.strip_color {
+            None => preferred,
+            Some(ink) if self.selected => ink,
+            Some(_) => ui::Tab::inactive_color(preferred, cx),
+        }
+    }
+
     /// Returns the text color to be used for the tab content.
     pub fn text_color(&self) -> Color {
-        if self.deemphasized && !self.selected {
-            Color::Hidden
-        } else if let Some(color) = self.strip_color {
+        if let Some(color) = self.strip_color {
             color
+        } else if self.deemphasized && !self.selected {
+            Color::Hidden
         } else if self.selected && !self.deemphasized {
             Color::Default
         } else {

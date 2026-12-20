@@ -24,9 +24,6 @@ echo -n "" >"$OUTPUT_FILE"
     echo -e "\n# ###### ICON LICENSES ######\n"
     cat assets/icons/LICENSES
 
-    echo -e "\n# ###### FONT LICENSES ######\n"
-    cat assets/fonts/rec-mountain/OFL.txt
-
     echo -e "\n# ###### CODE LICENSES ######\n"
 } >>"$OUTPUT_FILE"
 
