@@ -445,6 +445,32 @@ async fn test_escape_command_palette(cx: &mut gpui::TestAppContext) {
     cx.assert_state("aˇbc\n", Mode::Insert);
 }
 
+#[gpui::test]
+async fn test_semicolon_opens_command_mode_like_colon(cx: &mut gpui::TestAppContext) {
+    let mut cx = VimTestContext::new(cx, true).await;
+
+    // Normal mode, a count, and Visual mode: `;` does exactly what `:` does.
+    for keys in ["{} j enter", "2 {} j enter", "shift-v j {} j enter"] {
+        let mut results = Vec::new();
+        for leader in [":", ";"] {
+            cx.set_state("ˇa\nb\nc", Mode::Normal);
+            cx.simulate_keystrokes(&keys.replace("{}", leader));
+            results.push((cx.editor_state(), cx.mode()));
+        }
+        assert_eq!(results[0], results[1], "`{keys}` with `:` and `;`");
+        assert_eq!(
+            results[0].0.replace('ˇ', ""),
+            "a b\nc",
+            "`{keys}` ran the join"
+        );
+    }
+
+    // After an operator, `;` still repeats the last find.
+    cx.set_state("ˇa b c b d", Mode::Normal);
+    cx.simulate_keystrokes("f b d ;");
+    cx.assert_state("a ˇ d", Mode::Normal);
+}
+
 #[perf]
 #[gpui::test]
 async fn test_escape_cancels(cx: &mut gpui::TestAppContext) {
@@ -1351,6 +1377,7 @@ async fn test_jk_max_count(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 async fn test_comma_w(cx: &mut gpui::TestAppContext) {
     let mut cx = NeovimBackedTestContext::new(cx).await;
+    bind_semicolon_repeat_find(&mut cx);
 
     cx.update(|_, cx| {
         cx.bind_keys([KeyBinding::new(
@@ -2317,6 +2344,7 @@ async fn test_find_multibyte(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 async fn test_sneak(cx: &mut gpui::TestAppContext) {
     let mut cx = VimTestContext::new(cx, true).await;
+    bind_semicolon_repeat_find(&mut cx);
 
     cx.update(|_window, cx| {
         cx.bind_keys([
@@ -3540,14 +3568,14 @@ fn test_keymaps_have_no_ai_bindings() {
     );
 }
 
-const SEMICOLON_COMMAND_EXAMPLE: &str = r#"// ";": ["workspace::SendKeystrokes", ":"]"#;
+const SEMICOLON_REPEAT_FIND_EXAMPLE: &str = r#"// ";": "vim::RepeatFind""#;
 
 #[test]
-fn test_initial_keymap_documents_optional_semicolon_command_mapping() {
+fn test_initial_keymap_documents_optional_semicolon_repeat_find() {
     let initial_keymap = settings::initial_keymap_content();
     assert!(
-        initial_keymap.contains(SEMICOLON_COMMAND_EXAMPLE),
-        "initial keymap should show the optional `;` to `:` mapping"
+        initial_keymap.contains(SEMICOLON_REPEAT_FIND_EXAMPLE),
+        "initial keymap should show how to make `;` repeat a find again"
     );
     let sections: Vec<serde_json::Value> =
         settings::parse_json_with_comments(&initial_keymap).expect("initial keymap should parse");
@@ -3561,8 +3589,8 @@ fn test_initial_keymap_documents_optional_semicolon_command_mapping() {
 
 fn bind_uncommented_semicolon_example(cx: &mut VimTestContext) {
     let keymap = settings::initial_keymap_content().replace(
-        SEMICOLON_COMMAND_EXAMPLE,
-        SEMICOLON_COMMAND_EXAMPLE.trim_start_matches("// "),
+        SEMICOLON_REPEAT_FIND_EXAMPLE,
+        SEMICOLON_REPEAT_FIND_EXAMPLE.trim_start_matches("// "),
     );
     cx.update(|_, cx| match settings::KeymapFile::load(&keymap, cx) {
         settings::KeymapFileLoadResult::Success { mut key_bindings } => {
@@ -3575,39 +3603,34 @@ fn bind_uncommented_semicolon_example(cx: &mut VimTestContext) {
     });
 }
 
-#[perf]
-#[gpui::test]
-async fn test_semicolon_repeats_find_by_default(cx: &mut gpui::TestAppContext) {
-    let mut cx = VimTestContext::new(cx, true).await;
-
-    cx.set_state("ˇa x b x c", Mode::Normal);
-    cx.simulate_keystrokes("f x ;");
-    cx.assert_state("a x b ˇx c", Mode::Normal);
+/// Upstream Vim tests exercise `;` as repeat-find, which Worms users get back
+/// with the starter keymap example.
+pub(crate) fn bind_semicolon_repeat_find(cx: &mut VimTestContext) {
+    bind_uncommented_semicolon_example(cx);
 }
 
 #[perf]
 #[gpui::test]
-async fn test_semicolon_command_mapping_example(cx: &mut gpui::TestAppContext) {
+async fn test_semicolon_repeat_find_example(cx: &mut gpui::TestAppContext) {
     let mut cx = VimTestContext::new(cx, true).await;
     bind_uncommented_semicolon_example(&mut cx);
 
+    cx.set_state("ˇa x b x c", Mode::Normal);
+    cx.simulate_keystrokes("f x ;");
+    cx.assert_state("a x b ˇx c", Mode::Normal);
+
+    cx.set_state("ˇa x b x c", Mode::Normal);
+    cx.simulate_keystrokes("f x v ;");
+    cx.assert_state("a «x b xˇ» c", Mode::Visual);
+
+    // `:` still opens command mode, and Insert mode still types `;`.
     cx.set_state("ˇone\ntwo\nthree", Mode::Normal);
-    cx.simulate_keystrokes(";");
-    cx.simulate_keystrokes("3 enter");
+    cx.simulate_keystrokes(": 3 enter");
     cx.assert_state("one\ntwo\nˇthree", Mode::Normal);
 
     cx.set_state("ˇab", Mode::Normal);
     cx.simulate_keystrokes("i ;");
     cx.assert_state(";ˇab", Mode::Insert);
-
-    // The mapping only overrides normal mode, so visual mode keeps repeat-find.
-    cx.set_state("ˇa x b x c", Mode::Normal);
-    cx.simulate_keystrokes("f x v ;");
-    cx.assert_state("a «x b xˇ» c", Mode::Visual);
-
-    cx.set_state("ˇa x b x c", Mode::Normal);
-    cx.simulate_keystrokes("f x d ;");
-    cx.assert_state("a ˇ c", Mode::Normal);
 }
 
 #[perf]

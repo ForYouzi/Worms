@@ -40,18 +40,20 @@ Worms 不附带字体。编辑器优先使用已安装的 Rec Mono St.Helens，�
 
 ## 自定义 Vim
 
-默认启用 Vim 模式。设置 `"vim_mode": false` 即可关闭。从命令面板运行 **Open Keymap File**，编辑 `keymap.json`。将以下对象添加到已有数组中，使普通模式下的 `;` 等同于 `:`：
+默认启用 Vim 模式。设置 `"vim_mode": false` 即可关闭。在普通模式和可视模式下，`;` 与 `:` 一样会进入命令模式。带计数时，例如 `3;`，会预先填入行范围；在可视模式下会预先填入选区。在操作符之后，例如 `d;`，`;` 仍然重复上一次查找，`,` 则反向重复。
+
+如果希望 `;` 在普通模式和可视模式下重复上一次查找，请从命令面板运行 **Open Keymap File**，在 `keymap.json` 中取消注释这一行：
 
 ```json
 {
-  "context": "Editor && vim_mode == normal && !menu",
+  "context": "Editor && (vim_mode == normal || vim_mode == visual) && !menu",
   "bindings": {
-    ";": ["workspace::SendKeystrokes", ":"]
+    ";": "vim::RepeatFind"
   }
 }
 ```
 
-保存文件，聚焦编辑器，按 Escape，再按 `;`。插入模式下仍可输入分号。删除该绑定即可恢复重复查找功能。在同一对象中添加其他绑定，即可自定义更多普通模式快捷键。
+保存文件并按 Escape。`:` 仍可进入命令模式，插入模式下仍可输入分号。在同一对象中添加其他绑定，即可自定义更多 Vim 快捷键。
 
 ## 分享故障排查信息
 

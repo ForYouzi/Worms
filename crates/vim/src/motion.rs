@@ -4200,6 +4200,7 @@ mod test {
     #[gpui::test]
     async fn test_comma_semicolon(cx: &mut gpui::TestAppContext) {
         let mut cx = NeovimBackedTestContext::new(cx).await;
+        crate::test::bind_semicolon_repeat_find(&mut cx);
 
         // f and F
         cx.set_shared_state("ˇone two three four").await;

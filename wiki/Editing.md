@@ -40,18 +40,20 @@ Usage metrics and crash reports are off by default. Worms does not poll Zed for 
 
 ## Customize Vim
 
-Vim mode is on by default. Set `"vim_mode": false` to turn it off. Open **Open Keymap File** from the command palette to edit `keymap.json`. Add this object inside the existing array to make `;` act like `:` in Normal mode:
+Vim mode is on by default. Set `"vim_mode": false` to turn it off. In Normal and Visual mode, `;` opens command mode just like `:`. After a count, as in `3;`, it starts with a line range; in Visual mode it starts with the selection. After an operator, as in `d;`, `;` still repeats the last find, and `,` repeats it backward.
+
+To make `;` repeat the last find in Normal and Visual mode instead, open **Open Keymap File** from the command palette and uncomment this line in `keymap.json`:
 
 ```json
 {
-  "context": "Editor && vim_mode == normal && !menu",
+  "context": "Editor && (vim_mode == normal || vim_mode == visual) && !menu",
   "bindings": {
-    ";": ["workspace::SendKeystrokes", ":"]
+    ";": "vim::RepeatFind"
   }
 }
 ```
 
-Save the file, focus the editor and press Escape, then `;`. Insert mode still types a semicolon. Remove the binding to restore repeat-find. Add more bindings to the same object for other Normal-mode shortcuts.
+Save the file and press Escape. `:` still opens command mode, and Insert mode still types a semicolon. Add more bindings to the same object for other Vim shortcuts.
 
 ## Share support details
 
