@@ -930,7 +930,10 @@ pub fn humanize_action_name(name: &str) -> String {
 
 // Keep registered action names intact for keymaps and accept them as search queries.
 fn display_action_namespace(mut name: String) -> String {
-    if name.starts_with("zed:") {
+    if name
+        .get(..4)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("zed:"))
+    {
         name.replace_range(..3, "worms");
     }
     name
@@ -971,6 +974,15 @@ mod tests {
             normalize_action_query("zed::OpenSettings"),
             "worms:OpenSettings"
         );
+    }
+
+    #[test]
+    fn legacy_palette_queries_ignore_namespace_case() {
+        assert_eq!(
+            normalize_action_query("Zed: open settings"),
+            "worms: open settings"
+        );
+        assert_eq!(normalize_action_query("ZED::About"), "worms:About");
     }
 
     #[test]

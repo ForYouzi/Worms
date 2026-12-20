@@ -6,6 +6,7 @@ use settings_content::{
     FontFamilyName, FontFeaturesContent, FontSize, FontStyleContent, FontWeightContent,
     ModifiersContent, PixelSetting, WindowBackgroundContent,
 };
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use util::ResultExt as _;
 
 /// A trait for converting settings content types into their GPUI equivalents.
@@ -90,6 +91,13 @@ impl IntoGpui for PixelSetting {
     }
 }
 
+const SYSTEM_UI: SharedString = SharedString::new_static(".SystemUIFont");
+
+enum FontRole {
+    Buffer,
+    Ui,
+}
+
 struct FontDefaults {
     mono: SharedString,
     sans: SharedString,
@@ -108,30 +116,60 @@ impl FontDefaults {
             system_mono().ok_or_else(|| anyhow::anyhow!("Install a monospace font to run Worms"))?
         };
         let sans = if available(SANS) {
-            SANS
+            SANS.into()
         } else {
-            ".SystemUIFont"
+            SYSTEM_UI
         };
-        Ok(Self {
-            mono,
-            sans: sans.into(),
-        })
+        Ok(Self { mono, sans })
     }
 
-    fn resolve(&self, name: FontFamilyName) -> SharedString {
-        match &*name.0 {
+    fn resolve(&self, name: &FontFamilyName) -> SharedString {
+        match name.as_ref() {
             ".ZedSans" | "Zed Plex Sans" => self.sans.clone(),
             ".ZedMono" | "Zed Plex Mono" => self.mono.clone(),
-            _ => SharedString::from(name.0),
+            _ => SharedString::from(&name.0),
+        }
+    }
+
+    fn primary(
+        &self,
+        name: &FontFamilyName,
+        role: FontRole,
+        available: impl FnOnce(&SharedString) -> bool,
+    ) -> SharedString {
+        let family = self.resolve(name);
+        if family == self.mono || family == self.sans || family == SYSTEM_UI || available(&family) {
+            return family;
+        }
+
+        static WARNED: LazyLock<Mutex<collections::HashSet<SharedString>>> =
+            LazyLock::new(Default::default);
+        let first = WARNED
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .insert(family.clone());
+        if first {
+            log::warn!(
+                "Font family {family:?} is unavailable; using the default font for this setting"
+            );
+        }
+        match role {
+            FontRole::Buffer => self.mono.clone(),
+            FontRole::Ui => SYSTEM_UI,
         }
     }
 }
 
-static DESKTOP_FONTS: std::sync::OnceLock<FontDefaults> = std::sync::OnceLock::new();
+struct DesktopFonts {
+    defaults: FontDefaults,
+    platform: Arc<dyn gpui::PlatformTextSystem>,
+}
+
+static DESKTOP_FONTS: OnceLock<DesktopFonts> = OnceLock::new();
 
 /// Initialize before loading settings. Platform lookups, unlike TextSystem::resolve_font,
 /// report missing families instead of silently substituting a proportional font.
-pub fn init_font_defaults(platform: &dyn gpui::PlatformTextSystem) -> anyhow::Result<()> {
+pub fn init_font_defaults(platform: Arc<dyn gpui::PlatformTextSystem>) -> anyhow::Result<()> {
     let defaults = FontDefaults::select(
         |family| platform.font_id(&gpui::font(family)).is_ok(),
         || {
@@ -141,7 +179,7 @@ pub fn init_font_defaults(platform: &dyn gpui::PlatformTextSystem) -> anyhow::Re
         },
     )?;
     DESKTOP_FONTS
-        .set(defaults)
+        .set(DesktopFonts { defaults, platform })
         .map_err(|_| anyhow::anyhow!("Font defaults already initialized"))
 }
 
@@ -154,14 +192,37 @@ static HEADLESS_FONTS: FontDefaults = FontDefaults {
     } else {
         "DejaVu Sans Mono"
     }),
-    sans: SharedString::new_static(".SystemUIFont"),
+    sans: SYSTEM_UI,
 };
 
+/// Check explicit primary families when settings are loaded, not on each paint.
+/// GPUI caches successful lookups; retry missing families on subsequent reloads.
+fn primary_font_family(name: &FontFamilyName, role: FontRole) -> SharedString {
+    let Some(fonts) = DESKTOP_FONTS.get() else {
+        return HEADLESS_FONTS.resolve(name);
+    };
+    fonts.defaults.primary(name, role, |family| {
+        fonts.platform.font_id(&gpui::font(family.clone())).is_ok()
+    })
+}
+
+pub fn buffer_font_family(name: &FontFamilyName) -> SharedString {
+    primary_font_family(name, FontRole::Buffer)
+}
+
+pub fn ui_font_family(name: &FontFamilyName) -> SharedString {
+    primary_font_family(name, FontRole::Ui)
+}
+
+// Glyph fallback lists should preserve explicit names, not substitute primary fonts.
 impl IntoGpui for FontFamilyName {
     type Output = SharedString;
 
     fn into_gpui(self) -> Self::Output {
-        DESKTOP_FONTS.get().unwrap_or(&HEADLESS_FONTS).resolve(self)
+        DESKTOP_FONTS
+            .get()
+            .map_or(&HEADLESS_FONTS, |fonts| &fonts.defaults)
+            .resolve(&self)
     }
 }
 
@@ -183,7 +244,7 @@ mod tests {
                 || Some("Liberation Mono".into()),
             )
             .expect("a platform monospace font is available");
-            let resolve = |name: &str| defaults.resolve(FontFamilyName::from(name.to_owned()));
+            let resolve = |name: &str| defaults.resolve(&FontFamilyName::from(name.to_owned()));
             for alias in [".ZedMono", "Zed Plex Mono"] {
                 let expected = if installed.contains(&mono) {
                     mono
@@ -203,6 +264,29 @@ mod tests {
             assert_eq!(resolve("My Font").as_str(), "My Font");
         }
         assert!(FontDefaults::select(|family| family == "Helvetica", || None).is_err());
+    }
+
+    #[test]
+    fn saved_rec_names_fall_back_when_the_fonts_are_not_installed() -> anyhow::Result<()> {
+        use super::FontDefaults;
+        use settings_content::FontFamilyName;
+
+        let defaults = FontDefaults::select(|_| false, || Some("Menlo".into()))?;
+        let saved_mono = FontFamilyName::from("Rec Mono St.Helens".to_owned());
+        let saved_sans = FontFamilyName::from("Rec Sans Mt.Baker".to_owned());
+        assert_eq!(
+            defaults
+                .primary(&saved_mono, super::FontRole::Buffer, |_| false)
+                .as_str(),
+            "Menlo"
+        );
+        assert_eq!(
+            defaults
+                .primary(&saved_sans, super::FontRole::Ui, |_| false)
+                .as_str(),
+            ".SystemUIFont"
+        );
+        Ok(())
     }
 
     #[test]

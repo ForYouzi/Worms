@@ -95,24 +95,65 @@ fn build_application(platform: std::rc::Rc<dyn gpui::Platform>) -> Application {
 }
 
 #[cfg(all(test, feature = "visual-tests"))]
-#[test]
-fn desktop_settings_use_registered_rec_fonts() -> Result<()> {
+#[gpui::test]
+fn desktop_settings_resolve_font_families_on_reload(cx: &mut App) {
     use settings::{FontFamilyName, IntoGpui as _};
+    use terminal::terminal_settings::TerminalSettings;
+    use theme_settings::ThemeSettings;
 
     let platform = gpui_platform::current_text_system();
     let text = gpui::TextSystem::new(platform.clone());
-    assets::Assets.load_test_fonts_into(&text)?;
-    settings::init_font_defaults(platform.as_ref())?;
+    assets::Assets
+        .load_test_fonts_into(&text)
+        .expect("register test fonts");
+    settings::init_font_defaults(platform.clone()).expect("initialize desktop fonts");
     let mono = FontFamilyName::from(".ZedMono".to_owned()).into_gpui();
     let sans = FontFamilyName::from(".ZedSans".to_owned()).into_gpui();
     assert_eq!(mono.as_str(), "Rec Mono St.Helens");
     assert_eq!(sans.as_str(), "Rec Sans Mt.Baker");
-    let id = text.resolve_font(&gpui::font(mono));
+    let id = text.resolve_font(&gpui::font(mono.clone()));
     assert_eq!(
-        text.advance(id, gpui::px(14.), 'i')?,
-        text.advance(id, gpui::px(14.), 'W')?
+        text.advance(id, gpui::px(14.), 'i').expect("measure i"),
+        text.advance(id, gpui::px(14.), 'W').expect("measure W")
     );
-    Ok(())
+
+    let mut store = SettingsStore::new(cx, &settings::default_settings());
+    let mut resolve = |family: &str| {
+        let json = serde_json::json!({
+            "buffer_font_family": family,
+            "ui_font_family": family,
+            "terminal": { "font_family": family },
+        });
+        store
+            .set_user_settings(&json.to_string(), cx)
+            .expect("reload fonts");
+        let theme = store.get::<ThemeSettings>(None);
+        let terminal = store.get::<TerminalSettings>(None);
+        (
+            theme.buffer_font.family.clone(),
+            theme.ui_font.family.clone(),
+            terminal
+                .font_family
+                .clone()
+                .expect("explicit terminal family")
+                .into_gpui(),
+        )
+    };
+    let installed = platform
+        .generic_font_family(gpui::GenericFontFamily::Monospace)
+        .expect("platform monospace");
+    assert_eq!(
+        resolve(&installed),
+        (installed.clone(), installed.clone(), installed.clone())
+    );
+    assert_eq!(
+        resolve("Missing Worms Font 28"),
+        (mono.clone(), ".SystemUIFont".into(), mono)
+    );
+    assert_eq!(
+        resolve(&installed),
+        (installed.clone(), installed.clone(), installed)
+    );
 }
 
 fn files_not_created_on_launch(errors: HashMap<io::ErrorKind, Vec<&Path>>) {
@@ -376,7 +417,7 @@ fn main() {
     // Resolve platform families alongside database and session startup.
     let font_defaults = app
         .background_executor()
-        .spawn(async move { settings::init_font_defaults(text_system.as_ref()) });
+        .spawn(async move { settings::init_font_defaults(text_system) });
     let app_db = db::AppDatabase::new();
     let system_id = app.background_executor().spawn(system_id());
     let installation_id = app

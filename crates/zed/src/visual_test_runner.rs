@@ -168,7 +168,7 @@ fn run_visual_tests(project_path: PathBuf, update_baseline: bool) -> Result<()> 
     let text = platform.text_system();
     let mut cx = VisualTestAppContext::with_asset_source(platform, Arc::new(Assets));
     Assets.load_test_fonts_into(cx.text_system())?;
-    settings::init_font_defaults(text.as_ref())?;
+    settings::init_font_defaults(text)?;
 
     // Use the desktop aliases with deterministic fonts for visual tests.
     cx.update(|cx| {
