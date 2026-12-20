@@ -997,6 +997,7 @@
     "context": "!Editor && !Terminal",
     "bindings": {
       ":": "command_palette::Toggle",
+      ";": "command_palette::Toggle",
       "g /": "pane::DeploySearch",
       "] b": "pane::ActivateNextItem",
       "[ b": "pane::ActivatePreviousItem",
@@ -1031,6 +1032,7 @@
     "context": "ProjectPanel && not_editing",
     "bindings": {
       ":": "command_palette::Toggle",
+      ";": "command_palette::Toggle",
       "%": "project_panel::NewFile",
       "/": "project_panel::NewSearchInDirectory",
       "d": "project_panel::NewDirectory",

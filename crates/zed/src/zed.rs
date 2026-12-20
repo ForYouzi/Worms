@@ -6966,7 +6966,7 @@ mod tests {
         });
     }
 
-    const SEMICOLON_COMMAND_EXAMPLE: &str = r#"// ";": ["workspace::SendKeystrokes", ":"]"#;
+    const SEMICOLON_REPEAT_FIND_EXAMPLE: &str = r#"// ";": "vim::RepeatFind""#;
 
     /// The actions bound to `;` in a Vim editor in `vim_mode`, highest precedence first, with the
     /// source of each binding.
@@ -6992,7 +6992,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn test_optional_semicolon_command_mapping_survives_keymap_reload(cx: &mut TestAppContext) {
+    fn test_optional_semicolon_repeat_find_survives_keymap_reload(cx: &mut TestAppContext) {
         init_keymap_test(cx);
         cx.update(|cx| {
             SettingsStore::update_global(cx, |settings_store, cx| {
@@ -7001,58 +7001,75 @@ mod tests {
                 });
             });
         });
+        let first = |mode: &str, cx: &mut TestAppContext| {
+            vim_semicolon_bindings(mode, cx)
+                .first()
+                .map(|(name, source)| (name.clone(), *source))
+        };
+        let defaults = |cx: &mut TestAppContext| {
+            assert_eq!(
+                first("normal", cx).map(|(name, _)| name),
+                Some("command_palette::Toggle".to_string()),
+                "`;` opens command mode in normal mode by default"
+            );
+            assert_eq!(
+                first("visual", cx).map(|(name, _)| name),
+                Some("vim::VisualCommand".to_string()),
+                "`;` opens command mode for the selection by default"
+            );
+        };
+
+        cx.update(|cx| reload_keymaps(cx, Vec::new()));
+        defaults(cx);
+        // Outside the editor `;` opens command mode wherever `:` does.
+        for panel in ["Workspace", "ProjectPanel not_editing"] {
+            let actions = cx.update(|cx| {
+                let contexts = ["Workspace", panel]
+                    .into_iter()
+                    .map(|context| gpui::KeyContext::parse(context).unwrap())
+                    .collect::<Vec<_>>();
+                let os = cx.platform_info().os;
+                [":", ";"].map(|key| {
+                    let keystroke = gpui::Keystroke::parse_with_os(key, os).unwrap();
+                    cx.key_bindings()
+                        .borrow()
+                        .bindings_for_input(&[keystroke], &contexts)
+                        .0
+                        .first()
+                        .map(|binding| binding.action().name().to_string())
+                })
+            });
+            assert_eq!(actions[1], actions[0], "`;` and `:` match in {panel}");
+            assert_eq!(actions[1].as_deref(), Some("command_palette::Toggle"));
+        }
 
         let initial_keymap = settings::initial_keymap_content();
         assert!(
-            initial_keymap.contains(SEMICOLON_COMMAND_EXAMPLE),
-            "initial keymap should show the optional `;` to `:` mapping"
+            initial_keymap.contains(SEMICOLON_REPEAT_FIND_EXAMPLE),
+            "initial keymap should show how to make `;` repeat a find again"
         );
         let user_keymap = initial_keymap.replace(
-            SEMICOLON_COMMAND_EXAMPLE,
-            SEMICOLON_COMMAND_EXAMPLE.trim_start_matches("// "),
+            SEMICOLON_REPEAT_FIND_EXAMPLE,
+            SEMICOLON_REPEAT_FIND_EXAMPLE.trim_start_matches("// "),
         );
         let user_bindings = cx.update(|cx| match KeymapFile::load(&user_keymap, cx) {
             KeymapFileLoadResult::Success { key_bindings } => key_bindings,
             result => panic!("uncommented initial keymap should load: {result:?}"),
         });
-
         cx.update(|cx| reload_keymaps(cx, user_bindings));
-        let normal = vim_semicolon_bindings("normal", cx);
-        assert_eq!(
-            normal.first(),
-            Some(&(
-                "workspace::SendKeystrokes".to_string(),
-                Some(KeybindSource::User.meta())
-            )),
-            "the user mapping should win over the default in normal mode, got {normal:?}"
-        );
-        assert!(
-            normal
-                .iter()
-                .skip(1)
-                .any(|(name, _)| name == "vim::RepeatFind"),
-            "the default repeat-find binding should stay below the user mapping, got {normal:?}"
-        );
-        let visual = vim_semicolon_bindings("visual", cx);
-        assert_eq!(
-            visual.first().map(|(name, _)| name.as_str()),
-            Some("vim::RepeatFind"),
-            "the mapping is normal-only, so visual mode keeps repeat-find, got {visual:?}"
-        );
+        for mode in ["normal", "visual"] {
+            assert_eq!(
+                first(mode, cx),
+                Some((
+                    "vim::RepeatFind".to_string(),
+                    Some(KeybindSource::User.meta())
+                )),
+                "the uncommented example makes `;` repeat a find in {mode} mode"
+            );
+        }
 
         cx.update(|cx| reload_keymaps(cx, Vec::new()));
-        let normal = vim_semicolon_bindings("normal", cx);
-        assert_eq!(
-            normal.first().map(|(name, _)| name.as_str()),
-            Some("vim::RepeatFind"),
-            "removing the mapping should restore repeat-find, got {normal:?}"
-        );
-        assert!(
-            !normal
-                .iter()
-                .any(|(name, _)| name == "workspace::SendKeystrokes"),
-            "removing the mapping should drop it from the keymap, got {normal:?}"
-        );
+        defaults(cx);
     }
 
     #[gpui::test]
