@@ -45,6 +45,13 @@ class WikiTests(unittest.TestCase):
         for link in re.findall(r'\]\((\./[^)#?]+)', readme):
             self.assertTrue((ROOT / link).is_file(), link)
 
+    def test_system_font_defaults(self):
+        for page in ['README.md', 'wiki/Editing.md', 'wiki/Editing-zh-CN.md']:
+            text = (ROOT / page).read_text()
+            for family in ['Rec Mono St.Helens', 'Rec Sans Mt.Baker']:
+                self.assertIn(family, text, page)
+            self.assertIn('系统等宽字体' if 'zh-CN' in page else 'system monospace font', text, page)
+
     def test_support_links(self):
         feedback = (ROOT / 'crates/feedback/src/feedback.rs').read_text()
         templates = ''.join(path.read_text() for path in (ROOT / '.github/ISSUE_TEMPLATE').glob('*.yml'))

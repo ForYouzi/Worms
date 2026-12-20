@@ -990,16 +990,15 @@ ui_input = { codegen-units = 1 }
 zed_actions = { codegen-units = 1 }
 
 [profile.release]
-debug = "limited"
+debug = 0
+strip = "symbols"
 lto = "thin"
 codegen-units = 1
-
-[profile.release.package]
-zed = { codegen-units = 16 }
 
 [profile.release-fast]
 inherits = "release"
 debug = "full"
+strip = "none"
 lto = false
 codegen-units = 16
 

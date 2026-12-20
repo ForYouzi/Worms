@@ -38,7 +38,7 @@ test-support = [
 [dependencies]
 aho-corasick.workspace = true
 anyhow.workspace = true
-assets = { workspace = true, optional = true }
+assets = { workspace = true, optional = true, features = ["test-support"] }
 base64.workspace = true
 breadcrumbs.workspace = true
 client.workspace = true
@@ -108,7 +108,7 @@ workspace.workspace = true
 zed_actions.workspace = true
 
 [dev-dependencies]
-assets.workspace = true
+assets = { workspace = true, features = ["test-support"] }
 ctor.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 indoc.workspace = true

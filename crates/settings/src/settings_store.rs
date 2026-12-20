@@ -3738,12 +3738,19 @@ mod tests {
     #[test]
     fn test_virtual_font_names_are_resolved() {
         let system = SharedString::new_static("System Font");
+        let mono = if cfg!(target_os = "macos") {
+            "Menlo"
+        } else if cfg!(target_os = "windows") {
+            "Consolas"
+        } else {
+            "DejaVu Sans Mono"
+        };
         let resolutions = [
             (".SystemUIFont", "System Font"),
-            (".ZedMono", "Rec Mono St.Helens"),
-            (".ZedSans", "Rec Sans Mt.Baker"),
-            ("Zed Plex Mono", "Rec Mono St.Helens"),
-            ("Zed Plex Sans", "Rec Sans Mt.Baker"),
+            (".ZedMono", mono),
+            (".ZedSans", "System Font"),
+            ("Zed Plex Mono", mono),
+            ("Zed Plex Sans", "System Font"),
         ];
         assert_eq!(resolutions.map(|(name, _)| name), VIRTUAL_FONT_NAMES);
         let overrides = ["Lilex", "IBM Plex Sans", "Custom Font"];

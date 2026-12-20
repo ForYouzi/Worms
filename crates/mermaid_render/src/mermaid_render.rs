@@ -114,12 +114,12 @@ impl Default for MermaidTheme {
 
 #[cfg(feature = "test-support")]
 const TEST_FONTS: [&[u8]; 3] = [
-    include_bytes!("../../../assets/fonts/rec-mountain/RecSansMt.Baker-Regular.ttf"),
-    include_bytes!("../../../assets/fonts/rec-mountain/RecSansMt.Baker-Bold.ttf"),
-    include_bytes!("../../../assets/fonts/rec-mountain/RecMonoSt.Helens-Regular.ttf"),
+    include_bytes!("../../assets/test_fonts/RecSansMt.Baker-Regular.ttf"),
+    include_bytes!("../../assets/test_fonts/RecSansMt.Baker-Bold.ttf"),
+    include_bytes!("../../assets/test_fonts/RecMonoSt.Helens-Regular.ttf"),
 ];
 
-/// Creates a renderer with the same bundled fonts as the diagram fixtures.
+/// Registers the test-only fonts used by diagram fixtures.
 #[cfg(feature = "test-support")]
 pub fn test_svg_renderer(
     platform: std::sync::Arc<dyn gpui::PlatformTextSystem>,

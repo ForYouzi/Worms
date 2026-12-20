@@ -27,6 +27,7 @@ test-support = [
     "title_bar/test-support",
 ]
 visual-tests = [
+    "assets/test-support",
     "gpui/test-support",
     "gpui_platform/test-support",
     "dep:image",

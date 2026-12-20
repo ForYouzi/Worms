@@ -30,7 +30,7 @@ When the rows fill up, scroll through the tabs or use **Show All Tabs** to searc
 
 Worms follows the system appearance with Apollo Dark and Apollo Light. Use the theme selector to choose another theme.
 
-The UI defaults to Rec Sans Mt.Baker at size 13. The editor defaults to Rec Mono St.Helens at size 14. The terminal inherits the editor’s font and size. Your explicit settings take precedence. If a glyph is missing, Worms uses the platform’s fallback fonts.
+Worms ships without fonts. The editor uses Rec Mono St.Helens at size 14 if installed. Otherwise it uses the system monospace font, such as Menlo on macOS or Consolas on Windows. The interface uses Rec Sans Mt.Baker at size 13 if installed, or the system UI font. The terminal inherits the editor’s font and size. Your explicit settings take precedence. If a glyph is missing, Worms uses the platform’s fallback fonts.
 
 Worms shows a merge conflict indicator by default. Set `"git": { "show_merge_conflict_indicator": false }` to hide it. You can still review and resolve conflicts in the Git panel.
 

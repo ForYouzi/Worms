@@ -34,6 +34,7 @@ ww 'src/main.rs:42:1'
 
 - **Vim:** Press `i` to type and `Esc` to return to Normal mode. Set `"vim_mode": false` in settings to turn Vim off.
 - **Key bindings:** Use **Open Keymap File** to edit `keymap.json`. [Map `;` to `:` in Normal mode](./wiki/Editing.md) without changing what you type in Insert mode.
+- **Fonts:** Worms ships without fonts. For code it uses Rec Mono St.Helens if installed, otherwise the system monospace font. For the interface it uses Rec Sans Mt.Baker if installed, otherwise the system UI font.
 - **Themes:** Choose Apollo Dark or Apollo Light, or install a theme from [Extensions](./wiki/Extensions.md).
 
 ## Credits and license

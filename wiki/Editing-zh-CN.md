@@ -30,7 +30,7 @@
 
 Worms 根据系统外观切换 Apollo Dark 和 Apollo Light。可用主题选择器切换到其他主题。
 
-界面默认使用 Rec Sans Mt.Baker，字号为 13。编辑器默认使用 Rec Mono St.Helens，字号为 14。终端沿用编辑器的字体和字号。手动指定的设置优先。缺少字形时，Worms 会使用系统的回退字体。
+Worms 不附带字体。编辑器优先使用已安装的 Rec Mono St.Helens，否则使用系统等宽字体，如 macOS 上的 Menlo 或 Windows 上的 Consolas。编辑器字号为 14。界面优先使用已安装的 Rec Sans Mt.Baker，否则使用系统界面字体。界面字号为 13。终端沿用编辑器的字体和字号。手动指定的设置优先。缺少字形时，Worms 会使用系统的回退字体。
 
 默认显示合并冲突提示。设置 `"git": { "show_merge_conflict_indicator": false }` 即可隐藏提示。仍可在 Git 面板中查看并解决冲突。
 

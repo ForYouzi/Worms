@@ -6157,18 +6157,7 @@ mod tests {
 
     #[gpui::test]
     fn test_bundled_settings_and_themes(cx: &mut App) {
-        cx.text_system()
-            .add_fonts(vec![
-                Assets
-                    .load("fonts/rec-mountain/RecMonoSt.Helens-Regular.ttf")
-                    .unwrap()
-                    .unwrap(),
-                Assets
-                    .load("fonts/rec-mountain/RecSansMt.Baker-Regular.ttf")
-                    .unwrap()
-                    .unwrap(),
-            ])
-            .unwrap();
+        assert!(Assets.list("fonts/").unwrap().is_empty());
         let themes = ThemeRegistry::default();
         settings::init(cx);
         theme_settings::init(theme::LoadThemes::JustBase, cx);

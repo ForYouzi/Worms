@@ -47,8 +47,6 @@ jobs:
     timeout-minutes: 240
     env:
       CARGO_INCREMENTAL: '0'
-      CARGO_PROFILE_RELEASE_FAST_DEBUG: '0'
-      CARGO_PROFILE_RELEASE_FAST_STRIP: debuginfo
       RELEASE_CHANNEL: stable
       ZED_RELEASE_CHANNEL: stable
       ZED_UPDATE_EXPLANATION: Install a new version from the Worms releases page.
@@ -71,7 +69,7 @@ jobs:
           export RELEASE_VERSION="${GITHUB_REF_NAME#v}"
           features=()
           if [[ "$RUNNER_OS" == macOS ]]; then features=(--features gpui_platform/runtime_shaders); fi
-          cargo build --locked --profile release-fast -p zed --bin worms -p cli --bin cli "${features[@]}"
+          cargo build --locked --release -p zed --bin worms -p cli --bin cli "${features[@]}"
       - name: Package and smoke-test the extracted archive
         shell: bash
         env:

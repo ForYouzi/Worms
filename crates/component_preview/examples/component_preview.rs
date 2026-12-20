@@ -37,9 +37,6 @@ fn main() {
         let version = release_channel::AppVersion::load(env!("CARGO_PKG_VERSION"), None, None);
         release_channel::init(version, cx);
         cx.set_global(db::AppDatabase::new());
-        Assets
-            .load_fonts(cx)
-            .expect("Failed to load embedded fonts");
 
         let http_client =
             ReqwestClient::user_agent("component_preview").expect("Failed to create HTTP client");

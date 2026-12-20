@@ -30,7 +30,7 @@ use fs::{Fs, RealFs};
 use futures::{
     FutureExt, StreamExt,
     channel::{mpsc, oneshot},
-    future::{self, FusedFuture},
+    future::FusedFuture,
 };
 use git::GitHostingProviderRegistry;
 use git_ui::clone::clone_and_open;
@@ -86,13 +86,33 @@ use crate::zed::{CrashHandler, OpenRequestKind, eager_load_active_theme_and_icon
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-fn build_application() -> Application {
-    let platform = gpui_platform::current_platform(false);
+fn build_application(platform: std::rc::Rc<dyn gpui::Platform>) -> Application {
     if std::env::var("ZED_EXPERIMENTAL_A11Y").as_deref() == Ok("1") {
         Application::with_platform(platform)
     } else {
         Application::new_inaccessible(platform)
     }
+}
+
+#[cfg(all(test, feature = "visual-tests"))]
+#[test]
+fn desktop_settings_use_registered_rec_fonts() -> Result<()> {
+    use settings::{FontFamilyName, IntoGpui as _};
+
+    let platform = gpui_platform::current_text_system();
+    let text = gpui::TextSystem::new(platform.clone());
+    assets::Assets.load_test_fonts_into(&text)?;
+    settings::init_font_defaults(platform.as_ref())?;
+    let mono = FontFamilyName::from(".ZedMono".to_owned()).into_gpui();
+    let sans = FontFamilyName::from(".ZedSans".to_owned()).into_gpui();
+    assert_eq!(mono.as_str(), "Rec Mono St.Helens");
+    assert_eq!(sans.as_str(), "Rec Sans Mt.Baker");
+    let id = text.resolve_font(&gpui::font(mono));
+    assert_eq!(
+        text.advance(id, gpui::px(14.), 'i')?,
+        text.advance(id, gpui::px(14.), 'W')?
+    );
+    Ok(())
 }
 
 fn files_not_created_on_launch(errors: HashMap<io::ErrorKind, Vec<&Path>>) {
@@ -123,7 +143,7 @@ fn files_not_created_on_launch(errors: HashMap<io::ErrorKind, Vec<&Path>>) {
         .collect::<Vec<_>>().join("\n\n");
 
     eprintln!("{message}: {error_details}");
-    build_application()
+    build_application(gpui_platform::current_platform(false))
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx| {
             let open_window = cx.open_window(gpui::WindowOptions::default(), |_, cx| {
@@ -347,10 +367,16 @@ fn main() {
     #[cfg(windows)]
     check_for_conpty_dll();
 
-    let app = build_application()
+    let platform = gpui_platform::current_platform(false);
+    let text_system = platform.text_system();
+    let app = build_application(platform)
         .with_assets(Assets)
         .with_restart_arguments(restart_arguments);
 
+    // Resolve platform families alongside database and session startup.
+    let font_defaults = app
+        .background_executor()
+        .spawn(async move { settings::init_font_defaults(text_system.as_ref()) });
     let app_db = db::AppDatabase::new();
     let system_id = app.background_executor().spawn(system_id());
     let installation_id = app
@@ -501,6 +527,11 @@ fn main() {
         if let Some(app_commit_sha) = app_commit_sha {
             AppCommitSha::set_global(app_commit_sha, cx);
         }
+        if let Err(error) = cx.foreground_executor().block_on(font_defaults) {
+            log::error!("Worms failed to launch: {error}");
+            eprintln!("Worms failed to launch: {error}");
+            process::exit(1);
+        }
         settings::init(cx);
         zlog_settings::init(cx);
         zed::watch_settings_files(fs.clone(), cx);
@@ -643,7 +674,6 @@ fn main() {
         recent_projects::init(cx);
         dev_container::init(cx);
 
-        load_embedded_fonts(cx);
         #[cfg(target_os = "linux")]
         prewarm_fonts(cx);
 
@@ -2061,22 +2091,6 @@ fn parse_url_arg(arg: &str) -> String {
             }
         }
     }
-}
-
-fn load_embedded_fonts(cx: &App) {
-    let asset_source = cx.asset_source();
-    let font_paths = asset_source.list("fonts").unwrap();
-    let executor = cx.background_executor();
-
-    let tasks = font_paths
-        .into_iter()
-        .filter(|font_path| font_path.ends_with(".ttf"))
-        .map(|font_path| {
-            let asset_source = asset_source.clone();
-            executor.spawn(async move { asset_source.load(&font_path).unwrap().unwrap() })
-        });
-    let embedded_fonts = cx.foreground_executor().block_on(future::join_all(tasks));
-    cx.text_system().add_fonts(embedded_fonts).unwrap();
 }
 
 #[cfg(target_os = "linux")]

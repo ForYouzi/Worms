@@ -90,15 +90,78 @@ impl IntoGpui for PixelSetting {
     }
 }
 
+struct FontDefaults {
+    mono: SharedString,
+    sans: SharedString,
+}
+
+impl FontDefaults {
+    fn select(
+        available: impl Fn(&'static str) -> bool,
+        system_mono: impl FnOnce() -> Option<SharedString>,
+    ) -> anyhow::Result<Self> {
+        const MONO: &str = "Rec Mono St.Helens";
+        const SANS: &str = "Rec Sans Mt.Baker";
+        let mono = if available(MONO) {
+            MONO.into()
+        } else {
+            system_mono().ok_or_else(|| anyhow::anyhow!("Install a monospace font to run Worms"))?
+        };
+        let sans = if available(SANS) {
+            SANS
+        } else {
+            ".SystemUIFont"
+        };
+        Ok(Self {
+            mono,
+            sans: sans.into(),
+        })
+    }
+
+    fn resolve(&self, name: FontFamilyName) -> SharedString {
+        match &*name.0 {
+            ".ZedSans" | "Zed Plex Sans" => self.sans.clone(),
+            ".ZedMono" | "Zed Plex Mono" => self.mono.clone(),
+            _ => SharedString::from(name.0),
+        }
+    }
+}
+
+static DESKTOP_FONTS: std::sync::OnceLock<FontDefaults> = std::sync::OnceLock::new();
+
+/// Initialize before loading settings. Platform lookups, unlike TextSystem::resolve_font,
+/// report missing families instead of silently substituting a proportional font.
+pub fn init_font_defaults(platform: &dyn gpui::PlatformTextSystem) -> anyhow::Result<()> {
+    let defaults = FontDefaults::select(
+        |family| platform.font_id(&gpui::font(family)).is_ok(),
+        || {
+            platform
+                .generic_font_family(gpui::GenericFontFamily::Monospace)
+                .filter(|family| platform.font_id(&gpui::font(family.clone())).is_ok())
+        },
+    )?;
+    DESKTOP_FONTS
+        .set(defaults)
+        .map_err(|_| anyhow::anyhow!("Font defaults already initialized"))
+}
+
+// Headless settings consumers do not have a platform text system.
+static HEADLESS_FONTS: FontDefaults = FontDefaults {
+    mono: SharedString::new_static(if cfg!(target_os = "macos") {
+        "Menlo"
+    } else if cfg!(target_os = "windows") {
+        "Consolas"
+    } else {
+        "DejaVu Sans Mono"
+    }),
+    sans: SharedString::new_static(".SystemUIFont"),
+};
+
 impl IntoGpui for FontFamilyName {
     type Output = SharedString;
 
     fn into_gpui(self) -> Self::Output {
-        match &*self.0 {
-            ".ZedSans" | "Zed Plex Sans" => SharedString::new_static("Rec Sans Mt.Baker"),
-            ".ZedMono" | "Zed Plex Mono" => SharedString::new_static("Rec Mono St.Helens"),
-            _ => SharedString::from(self.0),
-        }
+        DESKTOP_FONTS.get().unwrap_or(&HEADLESS_FONTS).resolve(self)
     }
 }
 
@@ -106,6 +169,56 @@ impl IntoGpui for FontFamilyName {
 mod tests {
     use gpui::FontWeight;
     use settings_content::FontWeightContent;
+
+    #[test]
+    fn installed_rec_families_are_selected_independently() {
+        use super::FontDefaults;
+        use settings_content::FontFamilyName;
+
+        let mono = "Rec Mono St.Helens";
+        let sans = "Rec Sans Mt.Baker";
+        for installed in [vec![mono, sans], vec![mono], vec![sans], vec!["Helvetica"]] {
+            let defaults = FontDefaults::select(
+                |family| installed.contains(&family),
+                || Some("Liberation Mono".into()),
+            )
+            .expect("a platform monospace font is available");
+            let resolve = |name: &str| defaults.resolve(FontFamilyName::from(name.to_owned()));
+            for alias in [".ZedMono", "Zed Plex Mono"] {
+                let expected = if installed.contains(&mono) {
+                    mono
+                } else {
+                    "Liberation Mono"
+                };
+                assert_eq!(resolve(alias).as_str(), expected);
+            }
+            for alias in [".ZedSans", "Zed Plex Sans"] {
+                let expected = if installed.contains(&sans) {
+                    sans
+                } else {
+                    ".SystemUIFont"
+                };
+                assert_eq!(resolve(alias).as_str(), expected);
+            }
+            assert_eq!(resolve("My Font").as_str(), "My Font");
+        }
+        assert!(FontDefaults::select(|family| family == "Helvetica", || None).is_err());
+    }
+
+    #[test]
+    fn installed_rec_mono_skips_system_font_lookup() -> anyhow::Result<()> {
+        let mut queried = false;
+        let defaults = super::FontDefaults::select(
+            |family| family == "Rec Mono St.Helens",
+            || {
+                queried = true;
+                Some("Menlo".into())
+            },
+        )?;
+        assert_eq!(defaults.mono.as_str(), "Rec Mono St.Helens");
+        assert!(!queried);
+        Ok(())
+    }
 
     #[test]
     fn test_font_weight_content_constants_match_gpui() {

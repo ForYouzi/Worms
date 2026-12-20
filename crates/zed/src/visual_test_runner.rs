@@ -164,18 +164,13 @@ use constants::*;
 fn run_visual_tests(project_path: PathBuf, update_baseline: bool) -> Result<()> {
     // Create the visual test context with deterministic task scheduling
     // Use real Assets so that SVG icons render properly
-    let mut cx = VisualTestAppContext::with_asset_source(
-        gpui_platform::current_platform(false),
-        Arc::new(Assets),
-    );
+    let platform = gpui_platform::current_platform(false);
+    let text = platform.text_system();
+    let mut cx = VisualTestAppContext::with_asset_source(platform, Arc::new(Assets));
+    Assets.load_test_fonts_into(cx.text_system())?;
+    settings::init_font_defaults(text.as_ref())?;
 
-    // Use the same embedded fonts as the desktop app.
-    cx.update(|cx| {
-        Assets.load_fonts(cx).unwrap();
-    });
-
-    // Initialize settings store with real default settings (not test settings)
-    // Test settings use Courier font, but we want the real Zed fonts for visual tests
+    // Use the desktop aliases with deterministic fonts for visual tests.
     cx.update(|cx| {
         settings::init(cx);
     });

@@ -18,6 +18,7 @@
   envsubst,
   fetchFromGitHub,
   makeFontsConf,
+  dejavu_fonts,
   makeWrapper,
 
   alsa-lib,
@@ -227,7 +228,7 @@ let
       env = {
         ZSTD_SYS_USE_PKG_CONFIG = true;
         FONTCONFIG_FILE = makeFontsConf {
-          fontDirectories = [ ../assets/fonts/rec-mountain ];
+          fontDirectories = [ dejavu_fonts ];
         };
         ZED_UPDATE_EXPLANATION = "Zed has been installed using Nix. Auto-updates have thus been disabled.";
         RELEASE_VERSION = version;
