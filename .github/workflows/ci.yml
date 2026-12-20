@@ -77,4 +77,4 @@ jobs:
             -p extension -p extension_host -p lsp -p release_channel -p paths -p ui \
             -p settings_ui -p vim -p theme -p theme_settings -p language_tools \
             -p askpass -p client -p sidebar -p title_bar -p git_ui -p onboarding \
-            -p tab_switcher "${features[@]}"
+            -p tab_switcher -p debugger_ui "${features[@]}"

@@ -580,12 +580,22 @@ async fn test_hover_values_load_children_on_expand(
     let root_bounds = editor_cx
         .debug_bounds("debugger-hover-node-root")
         .expect("expected root hover row bounds");
-    editor_cx.simulate_click(root_bounds.center(), Modifiers::none());
+    // The full row can extend past the hover's horizontal scroll viewport.
+    let scroll_handle = editor.read_with(editor_cx, |editor, _| {
+        editor.hover_state.info_popovers[0].scroll_handle.clone()
+    });
+    editor_cx.simulate_click(
+        root_bounds.intersect(&scroll_handle.bounds()).center(),
+        Modifiers::none(),
+    );
     editor_cx.refresh().unwrap();
     editor_cx.run_until_parked();
     assert!(editor_cx.debug_bounds("debugger-hover-node-0").is_none());
     let collapsed_bounds = editor_cx.debug_bounds("debugger-hover-node-root").unwrap();
-    editor_cx.simulate_click(collapsed_bounds.center(), Modifiers::none());
+    editor_cx.simulate_click(
+        collapsed_bounds.intersect(&scroll_handle.bounds()).center(),
+        Modifiers::none(),
+    );
     editor_cx.refresh().unwrap();
     editor_cx.run_until_parked();
 
