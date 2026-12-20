@@ -830,7 +830,7 @@ impl Item for Editor {
                     )
                 })
                 .single_line()
-                .color(label_color)
+                .color(params.content_color(label_color, cx))
                 .when(params.strip_color.is_some(), |label| label.buffer_font(cx))
                 .when(params.truncate_title_middle, |this| {
                     this.truncate_middle().flex_1()
@@ -846,7 +846,7 @@ impl Item for Editor {
                         .when(params.truncate_title_middle, |this| {
                             this.truncate_start().flex_shrink()
                         })
-                        .color(params.selected_color().unwrap_or(Color::Muted)),
+                        .color(params.content_color(Color::Muted, cx)),
                 )
             })
             .into_any_element()

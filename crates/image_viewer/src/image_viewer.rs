@@ -612,7 +612,7 @@ impl Item for ImageView {
 
         Label::new(self.tab_content_text(params.detail.unwrap_or_default(), cx))
             .single_line()
-            .color(label_color)
+            .color(params.content_color(label_color, cx))
             .when(params.preview, |this| this.italic())
             .into_any_element()
     }

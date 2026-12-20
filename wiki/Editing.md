@@ -8,7 +8,7 @@ Open a folder, then press `Cmd+P` on macOS or `Ctrl+P` on Linux and Windows to f
 
 Use project search to find text across files. Split the editor to compare files side by side. Pin a tab to keep it apart from unpinned files. The back and forward buttons follow navigation history, not the order of tabs.
 
-A solid highlight with slanted ends marks the selected tab. In Apollo Dark it is gold. A dot marks unsaved changes.
+Every tab has slanted ends. Hovering highlights the same shape, including the close button. The selected tab has the strongest highlight, gold in Apollo Dark. A dot marks unsaved changes.
 
 Tab names show each file's Git status in color, so new, modified and conflicted files look different. A mark on the file icon shows errors and warnings. The selected tab keeps one color so its name stays readable on the highlight.
 
@@ -22,7 +22,7 @@ These tab settings are on by default:
 
 ## Wrap file tabs
 
-Enable **Wrap Tabs** in Settings, or add `"tab_bar": { "wrap": true }` to your settings file. Tabs wrap within each pane. The history arrows disappear, but keyboard navigation still works. Set `"wrap": false` to return to a single scrolling row.
+Tabs wrap within each pane by default. Wrapping hides the history arrows, but keyboard navigation still works. For a single scrolling row, turn off **Wrap Tabs** in Settings or add `"tab_bar": { "wrap": false }` to your settings file.
 
 When the rows fill up, scroll through the tabs or use **Show All Tabs** to search across panes.
 

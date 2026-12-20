@@ -32,13 +32,67 @@ fn active_palette(colors: &theme::ThemeColors) -> (Hsla, Hsla) {
     (fill, ink)
 }
 
-fn active_dimensions(tab_height: Pixels) -> (Pixels, Pixels) {
+fn inactive_fills(colors: &theme::ThemeColors) -> (Hsla, Hsla) {
+    let bar = colors.tab_bar_background.alpha(1.);
+    // Reserve 3:1 and above for the selected tab. Composite translucent theme
+    // colors first so the contrast checks use what actually gets painted.
+    let distinct = |fill| (1.1..3.).contains(&calculate_contrast_ratio(fill, bar));
+    let tint = contrasting_ink(bar);
+    let subtle = bar.blend(tint.alpha(0.08));
+    let stronger = bar.blend(tint.alpha(0.16));
+    for fill in [bar.blend(colors.tab_inactive_background), subtle, stronger] {
+        if !distinct(fill) {
+            continue;
+        }
+        // Labels and icons don't change on hover. Reject a hover color that
+        // crosses the threshold where even black or white would be unreadable.
+        let ink = contrasting_ink(fill);
+        let theme_hover = fill.blend(colors.ghost_element_hover);
+        let alternatives = [0.08, 0.16, 0.24, 0.32, 0.4]
+            .into_iter()
+            .flat_map(|amount| {
+                [ink, contrasting_ink(ink)].map(|tint| fill.blend(tint.alpha(amount)))
+            });
+        if let Some(hover) = std::iter::once(theme_hover)
+            .chain(alternatives)
+            .find(|&hover| {
+                distinct(hover)
+                    && calculate_contrast_ratio(hover, fill) >= 1.1
+                    && calculate_contrast_ratio(hover, ink) >= 4.5
+            })
+        {
+            return (fill, hover);
+        }
+    }
+    (subtle, stronger)
+}
+
+fn inactive_ink(preferred: Hsla, fill: Hsla, hover: Hsla) -> Hsla {
+    let readable = |ink| {
+        [fill, hover]
+            .into_iter()
+            .all(|surface| calculate_contrast_ratio(ink, surface) >= 4.5)
+    };
+    let preferred = preferred.alpha(1.);
+    if readable(preferred) {
+        return preferred;
+    }
+    // Lift a low-contrast status tint toward the readable extreme, retaining
+    // its hue instead of making all file and Git status colors identical.
+    let ink = contrasting_ink(fill);
+    (1..10)
+        .map(|step| preferred.blend(ink.alpha(step as f32 / 10.)))
+        .find(|&candidate| readable(candidate))
+        .unwrap_or(ink)
+}
+
+fn tab_dimensions(tab_height: Pixels) -> (Pixels, Pixels) {
     let height = (tab_height * 0.70).round();
     (height, height * 4. / 9.)
 }
 
-fn active_shape(bounds: Bounds<Pixels>) -> [Point<Pixels>; 4] {
-    let (height, shift) = active_dimensions(bounds.size.height);
+fn tab_shape(bounds: Bounds<Pixels>) -> [Point<Pixels>; 4] {
+    let (height, shift) = tab_dimensions(bounds.size.height);
     let shift = shift.min(bounds.size.width / 2.);
     let top = bounds.center().y - height / 2.;
     [
@@ -128,6 +182,17 @@ impl Tab {
         active_palette(cx.theme().colors())
     }
 
+    /// Opaque idle and hover fills, also used behind diagnostic marks.
+    pub fn inactive_backgrounds(cx: &App) -> (Hsla, Hsla) {
+        inactive_fills(cx.theme().colors())
+    }
+
+    /// Keep a semantic color when it is readable on both inactive fills.
+    pub fn inactive_color(color: Color, cx: &App) -> Color {
+        let (fill, hover) = Self::inactive_backgrounds(cx);
+        Color::Custom(inactive_ink(color.color(cx), fill, hover))
+    }
+
     pub fn content_height(cx: &App) -> Pixels {
         DynamicSpacing::Base32.px(cx) - px(1.)
     }
@@ -164,11 +229,13 @@ impl RenderOnce for Tab {
         let action_size = IconSize::Small.square(window, cx);
         let colors = cx.theme().colors();
         let height = Tab::container_height(cx);
-        let (_, cap_width) = active_dimensions(height);
-        let (fill, text_color) = if self.selected {
-            Self::active_colors(cx)
+        let (_, cap_width) = tab_dimensions(height);
+        let (fill, hover, text_color) = if self.selected {
+            let (fill, ink) = Self::active_colors(cx);
+            (fill, fill, ink)
         } else {
-            (colors.tab_bar_background, colors.text_muted)
+            let (fill, hover) = inactive_fills(colors);
+            (fill, hover, inactive_ink(colors.text_muted, fill, hover))
         };
 
         let start_slot = h_flex()
@@ -190,27 +257,28 @@ impl RenderOnce for Tab {
             .relative()
             .h(height)
             .bg(colors.tab_bar_background)
+            // Let GPUI resolve hover on the original rectangular hitbox. The
+            // canvas inherits this paint color; the content resets its own ink.
+            .text_color(fill)
             .when(!self.selected, |this| {
-                this.hover(|style| style.bg(colors.ghost_element_hover))
+                this.hover(|style| style.text_color(hover))
             })
             .when(self.wrapped, |this| this.max_w_full().overflow_hidden())
             .cursor_pointer()
-            .when(self.selected, |this| {
-                this.child(
-                    gpui::canvas(
-                        |_, _, _| (),
-                        move |bounds, _, window, _| {
-                            let mut builder = PathBuilder::fill();
-                            builder.add_polygon(&active_shape(bounds), true);
-                            if let Some(path) = builder.build().log_err() {
-                                window.paint_path(path, fill);
-                            }
-                        },
-                    )
-                    .absolute()
-                    .inset_0(),
+            .child(
+                gpui::canvas(
+                    |_, _, _| (),
+                    |bounds, _, window, _| {
+                        let mut builder = PathBuilder::fill();
+                        builder.add_polygon(&tab_shape(bounds), true);
+                        if let Some(path) = builder.build().log_err() {
+                            window.paint_path(path, window.text_style().color);
+                        }
+                    },
                 )
-            })
+                .absolute()
+                .inset_0(),
+            )
             .child(
                 h_flex()
                     .group("")
@@ -287,12 +355,12 @@ mod tests {
     use gpui::{Background, Modifiers, TestAppContext, rgb, size};
 
     #[test]
-    fn active_shape_spans_the_tab_with_parallel_slashes() {
+    fn tab_shape_spans_the_tab_with_parallel_slashes() {
         for scale in [1., 2.] {
             let bounds = Bounds::new(point(px(15.), px(9.)), size(px(168.), px(26.)))
                 .map(|value| value * scale);
             assert_eq!(
-                active_shape(bounds),
+                tab_shape(bounds),
                 [
                     point(px(23.), px(13.)),
                     point(px(183.), px(13.)),
@@ -329,6 +397,55 @@ mod tests {
             assert!(calculate_contrast_ratio(fill, bar) >= 3.);
             assert!(calculate_contrast_ratio(ink, fill) >= 4.5);
         }
+    }
+
+    #[test]
+    fn inactive_tabs_keep_readable_ink_on_distinct_idle_and_hover_fills() {
+        for (bar, proposed) in [
+            (0x141617, 0x1d2021),
+            (0xf9f5d7, 0xf2e5bc),
+            (0x000000, 0x000000),
+            (0xffffff, 0xfefefe),
+            (0x777777, 0x777777),
+            (0x555555, 0x757575),
+            (0x000000, 0xffffff),
+        ] {
+            let bar: Hsla = rgb(bar).into();
+            let proposed: Hsla = rgb(proposed).into();
+            let colors = theme::ThemeColors {
+                tab_bar_background: bar,
+                tab_inactive_background: proposed,
+                ghost_element_hover: proposed,
+                ..theme::ThemeColors::dark()
+            };
+            let (fill, hover) = inactive_fills(&colors);
+            let active = active_palette(&colors).0;
+            if (1.1..3.).contains(&calculate_contrast_ratio(proposed, bar)) {
+                assert_eq!(fill, proposed);
+            }
+            assert!(calculate_contrast_ratio(fill, hover) >= 1.1);
+            for surface in [fill, hover] {
+                let contrast = calculate_contrast_ratio(surface, bar);
+                assert!(contrast >= 1.1 && contrast < calculate_contrast_ratio(active, bar));
+                for preferred in [fill, bar, white().alpha(0.2), colors.text_muted] {
+                    let ink = inactive_ink(preferred, fill, hover);
+                    assert!(calculate_contrast_ratio(surface.blend(ink), surface) >= 4.5);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hover_never_competes_with_selection_at_the_ink_crossover() {
+        let colors = theme::ThemeColors {
+            tab_bar_background: rgb(0x2e2e2e).into(),
+            tab_inactive_background: rgb(0x767676).into(),
+            ghost_element_hover: rgb(0x767676).into(),
+            ..theme::ThemeColors::dark()
+        };
+        let (fill, hover) = inactive_fills(&colors);
+        assert!(calculate_contrast_ratio(hover, colors.tab_bar_background) < 3.);
+        assert!(calculate_contrast_ratio(hover, fill) >= 1.1);
     }
 
     struct Tabs {
@@ -390,7 +507,7 @@ mod tests {
                         assert!(calculate_contrast_ratio(ink, fill) >= 4.5);
                         let quads = window.painted_quads();
                         for (tab, action) in [(selected, close), (inactive, pin)] {
-                            let [left, _, right, _] = active_shape(tab);
+                            let [left, _, right, _] = tab_shape(tab);
                             let dot = quads
                                 .iter()
                                 .find(|quad| {
@@ -413,15 +530,15 @@ mod tests {
                                 dot.center() - tab.origin,
                             );
                             assert_eq!(*geometry.get_or_insert(slots), slots);
-                            let background = if tab == inactive && hovered == inactive {
-                                colors.ghost_element_hover
-                            } else {
-                                colors.tab_bar_background
-                            };
-                            assert!(quads.iter().any(|quad| {
-                                quad.bounds == window.pixel_snap_bounds(tab).scale(scale)
-                                    && quad.background == Background::from(background)
-                            }));
+                            // Neither the idle nor hovered fill should paint the slanted corners.
+                            assert!(
+                                quads.iter().all(|quad| {
+                                    quad.bounds != window.pixel_snap_bounds(tab).scale(scale)
+                                        || quad.background
+                                            == Background::from(colors.tab_bar_background)
+                                }),
+                                "tab hover must not paint a rectangular highlight"
+                            );
                         }
                     });
                 }

@@ -89,7 +89,7 @@ pub struct ActivePanelModifiers {
 #[derive(Deserialize, RegisterSetting)]
 pub struct TabBarSettings {
     pub show: bool,
-    #[serde(default)]
+    #[serde(default = "util::serde::default_true")]
     pub wrap: bool,
     pub show_nav_history_buttons: bool,
     pub show_tab_bar_buttons: bool,
@@ -210,7 +210,7 @@ impl Settings for TabBarSettings {
         let tab_bar = content.tab_bar.clone().unwrap();
         TabBarSettings {
             show: tab_bar.show.unwrap(),
-            wrap: tab_bar.wrap.unwrap_or(false),
+            wrap: tab_bar.wrap.unwrap_or(true),
             show_nav_history_buttons: tab_bar.show_nav_history_buttons.unwrap(),
             show_tab_bar_buttons: tab_bar.show_tab_bar_buttons.unwrap(),
             show_pinned_tabs_in_separate_row: tab_bar.show_pinned_tabs_in_separate_row.unwrap(),
@@ -249,15 +249,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tab_bar_wrap_is_opt_in() -> anyhow::Result<()> {
+    fn tab_bar_wrap_defaults_on_and_can_be_disabled() -> anyhow::Result<()> {
         let mut content: settings::SettingsContent =
             settings::parse_json_with_comments(&settings::default_settings())?;
-        for wrap in [None, Some(true), Some(false)] {
+        assert_eq!(
+            content.tab_bar.as_ref().and_then(|bar| bar.wrap),
+            Some(true)
+        );
+        for (wrap, expected) in [(None, true), (Some(true), true), (Some(false), false)] {
             content.tab_bar.get_or_insert_default().wrap = wrap;
-            assert_eq!(
-                TabBarSettings::from_settings(&content).wrap,
-                wrap == Some(true)
-            );
+            assert_eq!(TabBarSettings::from_settings(&content).wrap, expected);
         }
         Ok(())
     }

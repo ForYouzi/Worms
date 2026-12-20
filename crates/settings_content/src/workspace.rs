@@ -540,8 +540,8 @@ pub struct TabBarSettingsContent {
     pub show: Option<bool>,
     /// Wrap tabs onto additional rows when they do not fit.
     ///
-    /// Default: false
-    #[schemars(extend("default" = false))]
+    /// Default: true
+    #[schemars(extend("default" = true))]
     pub wrap: Option<bool>,
     /// Whether or not to show the navigation history buttons in the tab bar.
     ///

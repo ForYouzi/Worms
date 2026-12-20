@@ -10,11 +10,11 @@ Worms is a keyboard-first desktop text editor inspired by and forked from [Zed](
 
 ![Worms in Apollo Dark with a project tree and wrapped file tabs](./assets/readme/apollo-dark.png)
 
-Turn on **Wrap tabs** to see multiple rows in each pane. The back and forward buttons disappear, but keyboard history still works. Prefer one row? Leave wrapping off.
+Tabs wrap into rows in each pane by default. The back and forward buttons are hidden, but keyboard history still works. For a single scrolling row, turn off **Wrap Tabs** in Settings or use:
 
 ```json
 {
-  "tab_bar": { "wrap": true }
+  "tab_bar": { "wrap": false }
 }
 ```
 

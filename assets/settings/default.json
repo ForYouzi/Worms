@@ -1174,7 +1174,7 @@
     // Whether or not to show the tab bar in the editor
     "show": true,
     // Wrap tabs onto additional rows when they do not fit.
-    "wrap": false,
+    "wrap": true,
     // Whether or not to show the navigation history buttons.
     "show_nav_history_buttons": true,
     // Whether or not to show the tab bar buttons.
