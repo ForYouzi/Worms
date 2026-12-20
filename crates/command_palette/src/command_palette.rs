@@ -71,7 +71,7 @@ pub fn normalize_action_query(input: &str) -> String {
         result.push(normalized_char);
     }
 
-    result
+    display_action_namespace(result)
 }
 
 impl CommandPalette {
@@ -925,7 +925,15 @@ pub fn humanize_action_name(name: &str) -> String {
         }
     }
 
-    result
+    display_action_namespace(result)
+}
+
+// Keep registered action names intact for keymaps and accept them as search queries.
+fn display_action_namespace(mut name: String) -> String {
+    if name.starts_with("zed:") {
+        name.replace_range(..3, "worms");
+    }
+    name
 }
 
 impl std::fmt::Debug for Command {
@@ -948,6 +956,22 @@ mod tests {
     use project::Project;
     use settings::KeymapFile;
     use workspace::{AppState, MultiWorkspace, Workspace};
+
+    #[test]
+    fn worms_settings_commands_keep_their_zed_namespace_in_keymaps() {
+        assert_eq!(
+            humanize_action_name(zed_actions::OpenSettings.name()),
+            "worms: open settings"
+        );
+        assert_eq!(
+            humanize_action_name("zed::OpenDefaultSettings"),
+            "worms: open default settings"
+        );
+        assert_eq!(
+            normalize_action_query("zed::OpenSettings"),
+            "worms:OpenSettings"
+        );
+    }
 
     #[test]
     fn test_humanize_action_name() {

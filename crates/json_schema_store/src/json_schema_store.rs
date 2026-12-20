@@ -328,6 +328,8 @@ async fn resolve_dynamic_schema(
                             .into_iter()
                             .map(|icon_theme| icon_theme.name),
                     );
+                    // Old settings remain valid without adding a duplicate entry to pickers.
+                    icon_theme_names.push(theme::LEGACY_DEFAULT_ICON_THEME_NAME.into());
                     theme_names.extend(registry.list_names());
                 }
                 let icon_theme_names = icon_theme_names.as_slice();
@@ -625,6 +627,27 @@ mod tests {
     use language::FakeLspAdapter;
     use project::Project;
     use settings::SettingsStore;
+
+    #[gpui::test]
+    async fn worms_icon_theme_schema_accepts_both_default_names(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let settings_store = SettingsStore::test(cx);
+            cx.set_global(settings_store);
+            theme::ThemeRegistry::default_global(cx);
+        });
+        let project = Project::test(FakeFs::new(cx.executor()), [], cx).await;
+        let lsp_store = project.read_with(cx, |project, _| project.lsp_store());
+        let schema = resolve_dynamic_schema(lsp_store, "settings", &mut cx.to_async())
+            .await
+            .expect("user settings schema");
+        let validator = jsonschema::validator_for(&schema).expect("valid schema");
+        for name in ["Worms (Default)", "Zed (Default)"] {
+            assert!(
+                validator.is_valid(&serde_json::json!({"icon_theme": name})),
+                "{name}"
+            );
+        }
+    }
 
     #[gpui::test]
     async fn test_settings_schema_includes_resource_commands(cx: &mut TestAppContext) {
