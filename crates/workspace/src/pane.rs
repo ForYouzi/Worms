@@ -2805,7 +2805,10 @@ impl Pane {
         cx: &App,
     ) -> Option<AnyElement> {
         let icon = item.tab_icon(window, cx)?;
-        let color = active_colors.map_or_else(|| icon.tab_color(), |(_, ink)| Color::Custom(ink));
+        let color = active_colors.map_or_else(
+            || Tab::inactive_color(icon.tab_color(), cx),
+            |(_, ink)| Color::Custom(ink),
+        );
         let icon = icon.size(IconSize::Medium).color(color);
 
         let item_diagnostic = item
@@ -2816,8 +2819,8 @@ impl Pane {
             return Some(icon.into_any_element());
         };
 
-        let knockout_item_color =
-            active_colors.map_or(cx.theme().colors().tab_bar_background, |(fill, _)| fill);
+        let (fill, hover) =
+            active_colors.map_or_else(|| Tab::inactive_backgrounds(cx), |(fill, _)| (fill, fill));
 
         let (icon_decoration, icon_color) = if matches!(diagnostic, &DiagnosticSeverity::ERROR) {
             (IconDecorationKind::X, Color::Error)
@@ -2829,8 +2832,13 @@ impl Pane {
             DecoratedIcon::new(
                 icon,
                 Some(
-                    IconDecoration::new(icon_decoration, knockout_item_color, cx)
-                        .color(active_colors.map_or_else(|| icon_color.color(cx), |(_, ink)| ink))
+                    IconDecoration::new(icon_decoration, fill, cx)
+                        .group_name(Some("".into()))
+                        .knockout_hover_color(hover)
+                        .color(active_colors.map_or_else(
+                            || Tab::inactive_color(icon_color, cx).color(cx),
+                            |(_, ink)| ink,
+                        ))
                         .position(Point {
                             x: px(-2.),
                             y: px(-2.),
@@ -2862,7 +2870,13 @@ impl Pane {
             TabContentParams {
                 detail: Some(detail),
                 selected: is_active,
-                strip_color: Some(ink.unwrap_or_else(|| inactive_tab_color(cx))),
+                strip_color: Some(ink.unwrap_or_else(|| {
+                    if self.has_focus(window, cx) {
+                        inactive_tab_color(cx)
+                    } else {
+                        Tab::inactive_color(Color::Hidden, cx)
+                    }
+                })),
                 preview: is_preview,
                 deemphasized: !self.has_focus(window, cx),
                 max_title_len: None,
@@ -2882,21 +2896,24 @@ impl Pane {
                 Indicator::icon(Icon::new(IconName::Warning)).color(color)
             }
             Some(color) => indicator.color(color),
-            None => indicator,
+            None => {
+                let color = Tab::inactive_color(indicator.color, cx);
+                indicator.color(color)
+            }
         });
         let tab_tooltip_content = item.tab_tooltip_content(cx);
         let item_id = item.item_id();
         let is_pinned = self.is_tab_pinned(ix);
 
+        let (action_fill, action_ink) = active_colors.unwrap_or_else(|| {
+            let (_, hover) = Tab::inactive_backgrounds(cx);
+            (hover, Tab::inactive_color(Color::Muted, cx).color(cx))
+        });
         let style_action = |button: IconButton| {
-            button.icon_color(ink.unwrap_or(Color::Muted)).when_some(
-                active_colors,
-                |button, (fill, ink)| {
-                    button
-                        .hover_background(ink)
-                        .hover_color(Color::Custom(fill))
-                },
-            )
+            button
+                .icon_color(Color::Custom(action_ink))
+                .hover_background(action_ink)
+                .hover_color(Color::Custom(action_fill))
         };
         let read_only_toggle = |toggleable: bool| {
             IconButton::new("toggle_read_only", IconName::FileLock)
@@ -5216,14 +5233,7 @@ pub fn render_item_indicator(item: Box<dyn ItemHandle>, cx: &App) -> Option<Indi
 }
 
 fn inactive_tab_color(cx: &App) -> Color {
-    let colors = cx.theme().colors();
-    if ui::utils::calculate_contrast_ratio(colors.text_placeholder, colors.tab_bar_background)
-        >= 4.5
-    {
-        Color::Placeholder
-    } else {
-        Color::Muted
-    }
+    Tab::inactive_color(Color::Default, cx)
 }
 
 impl Render for DraggedTab {
@@ -8943,6 +8953,7 @@ mod tests {
     async fn test_new_tab_scrolls_into_view_completely(cx: &mut TestAppContext) {
         // Arrange
         init_test(cx);
+        set_tab_bar_wrap(cx, false);
         let fs = FakeFs::new(cx.executor());
 
         let project = Project::test(fs, None, cx).await;
@@ -8979,6 +8990,7 @@ mod tests {
     #[gpui::test]
     async fn test_pinned_tabs_scroll_to_item_uses_correct_index(cx: &mut TestAppContext) {
         init_test(cx);
+        set_tab_bar_wrap(cx, false);
         let fs = FakeFs::new(cx.executor());
 
         let project = Project::test(fs, None, cx).await;
@@ -9075,6 +9087,52 @@ mod tests {
         });
     }
 
+    #[gpui::test]
+    fn inactive_tab_uses_primary_text_when_readable(cx: &mut TestAppContext) {
+        init_test(cx);
+        cx.update(|cx| {
+            let mut theme = cx.theme().as_ref().clone();
+            let colors = &mut theme.styles.colors;
+            colors.tab_bar_background = gpui::rgb(0x141617).into();
+            colors.tab_inactive_background = gpui::rgb(0x242323).into();
+            colors.ghost_element_hover = gpui::rgba(0x3c383680).into();
+            colors.text = gpui::rgb(0xcfbc97).into();
+            colors.text_placeholder = gpui::rgb(0x938475).into();
+            let primary = colors.text;
+            let background = colors.tab_inactive_background;
+            theme::GlobalTheme::update_theme(cx, theme.into());
+            let (fill, hover) = Tab::inactive_backgrounds(cx);
+            assert_eq!(fill, background);
+            assert!(hover.l > fill.l);
+            assert_eq!(inactive_tab_color(cx).color(cx), primary);
+            for surface in [fill, hover] {
+                assert!(ui::utils::calculate_contrast_ratio(primary, surface) >= 4.5);
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn inactive_tab_ink_is_readable_on_the_fill_not_just_the_bar(cx: &mut TestAppContext) {
+        init_test(cx);
+        cx.update(|cx| {
+            let mut theme = cx.theme().as_ref().clone();
+            let colors = &mut theme.styles.colors;
+            colors.tab_bar_background = gpui::black();
+            colors.tab_inactive_background = gpui::rgb(0x444444).into();
+            colors.text = gpui::rgb(0x888888).into();
+            colors.text_muted = colors.tab_inactive_background;
+            let fill = colors.tab_inactive_background;
+            theme::GlobalTheme::update_theme(cx, theme.into());
+            let params = TabContentParams {
+                strip_color: Some(inactive_tab_color(cx)),
+                ..Default::default()
+            };
+            for ink in [params.text_color(), params.content_color(Color::Muted, cx)] {
+                assert!(ui::utils::calculate_contrast_ratio(ink.color(cx), fill) >= 4.5);
+            }
+        });
+    }
+
     #[test]
     fn selected_tab_ink_does_not_leak_into_the_switcher() {
         let mut params = TabContentParams {
@@ -9088,9 +9146,11 @@ mod tests {
         assert_eq!(params.selected_color(), params.strip_color);
         params.selected = false;
         assert_eq!(params.selected_color(), None);
+        assert_eq!(params.text_color(), Color::Custom(gpui::black()));
+        params.strip_color = None;
         assert_eq!(params.text_color(), Color::Hidden);
         params.deemphasized = false;
-        assert_eq!(params.text_color(), Color::Custom(gpui::black()));
+        assert_eq!(params.text_color(), Color::Muted);
     }
 
     #[gpui::test]
@@ -9134,9 +9194,8 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn test_wrapped_tab_bar_wraps_tabs_and_keeps_keyboard_history(cx: &mut TestAppContext) {
+    async fn test_tab_bar_wraps_by_default_and_keeps_keyboard_history(cx: &mut TestAppContext) {
         init_test(cx);
-        set_tab_bar_wrap(cx, true);
         let fs = FakeFs::new(cx.executor());
 
         let project = Project::test(fs, None, cx).await;

@@ -1800,7 +1800,7 @@ impl Item for MarkdownPreviewView {
                         .when(params.truncate_title_middle, |this| {
                             this.truncate_start().flex_shrink()
                         })
-                        .color(params.selected_color().unwrap_or(Color::Muted)),
+                        .color(params.content_color(Color::Muted, cx)),
                 )
             })
             .into_any_element()

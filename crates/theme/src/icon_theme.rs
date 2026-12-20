@@ -409,7 +409,18 @@ fn icon_keys_by_association(
 }
 
 /// The name of the default icon theme.
-pub const DEFAULT_ICON_THEME_NAME: &str = "Zed (Default)";
+pub const DEFAULT_ICON_THEME_NAME: &str = "Worms (Default)";
+
+/// Accepted in existing settings, but not listed as a second theme.
+pub const LEGACY_DEFAULT_ICON_THEME_NAME: &str = "Zed (Default)";
+
+/// Resolve the built-in theme's old name without rewriting user settings.
+pub fn canonical_icon_theme_name(name: &str) -> &str {
+    match name {
+        LEGACY_DEFAULT_ICON_THEME_NAME => DEFAULT_ICON_THEME_NAME,
+        _ => name,
+    }
+}
 
 static DEFAULT_ICON_THEME: LazyLock<Arc<IconTheme>> = LazyLock::new(|| {
     Arc::new(IconTheme {

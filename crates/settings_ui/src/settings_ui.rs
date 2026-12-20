@@ -841,7 +841,7 @@ fn open_settings_editor_with(
         let open_window = cx.open_window(
             WindowOptions {
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Zed — Settings".into()),
+                    title: Some("Worms — Settings".into()),
                     appears_transparent: true,
                     traffic_light_position: Some(point(px(12.0), px(12.0))),
                 }),
@@ -4979,9 +4979,8 @@ fn render_icon_theme_picker(
 ) -> AnyElement {
     let (_, value) = SettingsStore::global(cx).get_value_from_file(file.to_settings(), field.pick);
     let current_value = value
-        .cloned()
-        .map(|theme_name| theme_name.0.into())
-        .unwrap_or_else(|| cx.theme().name.clone());
+        .map(|name| SharedString::from(theme::canonical_icon_theme_name(&name.0).to_owned()))
+        .unwrap_or_else(|| theme::GlobalTheme::icon_theme(cx).name.clone());
 
     let handle = ui::PopoverMenuHandle::default();
     PopoverMenu::new("icon-theme-picker")

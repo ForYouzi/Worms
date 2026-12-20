@@ -1570,18 +1570,12 @@ impl Item for TerminalView {
                             .when(rerun_button.is_some(), |this| {
                                 this.hover(|style| style.invisible().w_0())
                             })
-                            .child(
-                                Icon::new(icon)
-                                    .color(params.selected_color().unwrap_or(icon_color)),
-                            ),
+                            .child(Icon::new(icon).color(params.content_color(icon_color, cx))),
                     )
                     .when_some(rerun_button, |this, rerun_button| {
-                        this.child(
-                            div().absolute().visible_on_hover("term-tab-icon").child(
-                                rerun_button
-                                    .icon_color(params.selected_color().unwrap_or(Color::Default)),
-                            ),
-                        )
+                        this.child(div().absolute().visible_on_hover("term-tab-icon").child(
+                            rerun_button.icon_color(params.content_color(Color::Default, cx)),
+                        ))
                     }),
             )
             .child(

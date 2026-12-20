@@ -6,7 +6,7 @@ use std::{path::Path, sync::Arc};
 use anyhow::Context as _;
 use editor::{
     Editor, EditorEvent, EditorSettings, RevealInFileManager, actions::SelectAll,
-    items::entry_git_aware_label_color,
+    items::git_aware_label_color,
 };
 use file_icons::FileIcons;
 use gpui::{
@@ -603,7 +603,7 @@ impl Item for ImageView {
                 .read(cx)
                 .entry_for_path(&project_path, cx)
                 .map(|entry| {
-                    entry_git_aware_label_color(git_status, entry.is_ignored, params.selected)
+                    git_aware_label_color(git_status, entry.is_ignored, params.text_color())
                 })
                 .unwrap_or_else(|| params.text_color())
         } else {
@@ -612,7 +612,7 @@ impl Item for ImageView {
 
         Label::new(self.tab_content_text(params.detail.unwrap_or_default(), cx))
             .single_line()
-            .color(label_color)
+            .color(params.content_color(label_color, cx))
             .when(params.preview, |this| this.italic())
             .into_any_element()
     }

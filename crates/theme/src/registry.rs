@@ -244,7 +244,7 @@ impl ThemeRegistry {
         self.state
             .read()
             .icon_themes
-            .get(name)
+            .get(crate::canonical_icon_theme_name(name))
             .ok_or_else(|| IconThemeNotFoundError(name.to_string().into()))
             .cloned()
     }
@@ -360,6 +360,18 @@ impl ThemeRegistry {
 
         Ok(())
     }
+}
+
+#[test]
+fn worms_default_icon_theme_accepts_legacy_settings() {
+    let registry = ThemeRegistry::default();
+    let legacy = registry.get_icon_theme("Zed (Default)").unwrap();
+    assert_eq!(legacy.name.as_ref(), "Worms (Default)");
+    assert!(Arc::ptr_eq(
+        &legacy,
+        &registry.default_icon_theme().unwrap()
+    ));
+    assert_eq!(registry.list_icon_themes().len(), 1);
 }
 
 impl Default for ThemeRegistry {
