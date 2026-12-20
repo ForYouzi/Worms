@@ -3814,9 +3814,6 @@ impl Pane {
             .when(!self.wrap_tabs, |this| this.min_w_6())
             .h(Tab::container_height(cx))
             .flex_grow_1()
-            .when(self.wrap_tabs, |this| {
-                this.border_b_1().border_color(cx.theme().colors().border)
-            })
             // HACK: This empty child is currently necessary to force the drop target to appear
             // despite us setting a min width above.
             .child("")
@@ -9151,6 +9148,71 @@ mod tests {
         assert_eq!(params.text_color(), Color::Hidden);
         params.deemphasized = false;
         assert_eq!(params.text_color(), Color::Muted);
+    }
+
+    #[gpui::test]
+    async fn test_tab_bar_draws_one_full_width_divider(cx: &mut TestAppContext) {
+        init_test(cx);
+        let project = Project::test(FakeFs::new(cx.executor()), None, cx).await;
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| Workspace::test_new(project, window, cx));
+        let pane = workspace.read_with(cx, |workspace, _| workspace.active_pane().clone());
+        for label in ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L"] {
+            add_labeled_item(&pane, label, false, cx);
+        }
+        cx.simulate_resize(size(px(400.), px(600.)));
+        cx.run_until_parked();
+
+        for wrap in [true, false] {
+            set_tab_bar_wrap(cx, wrap);
+            cx.run_until_parked();
+            let first = cx.debug_bounds("TAB-0").expect("first tab renders");
+            let last = cx.debug_bounds("TAB-11").expect("last tab renders");
+            let divider: gpui::Background = cx.read(|cx| cx.theme().colors().border).into();
+            // GPUI paints a solid border as thin strips filled with the border color.
+            let dividers = cx.update(|window, _| {
+                let scale = window.scale_factor();
+                let (top, bottom) = (f32::from(first.top()), f32::from(last.bottom()) + 2.);
+                window
+                    .painted_quads()
+                    .into_iter()
+                    .map(|quad| {
+                        // Border strips are the whole quad clipped to the strip.
+                        let b = quad.bounds.intersect(&quad.content_mask.bounds);
+                        (
+                            quad.background,
+                            b.left().0 / scale,
+                            b.top().0 / scale,
+                            b.size.width.0 / scale,
+                            b.size.height.0 / scale,
+                        )
+                    })
+                    .filter(|&(background, _, y, width, height)| {
+                        background == divider
+                            && height <= 1.5
+                            && width > height
+                            && (top..=bottom).contains(&y)
+                    })
+                    .map(|(_, x, _, width, _)| (x, width))
+                    .collect::<Vec<_>>()
+            });
+            let viewport = cx.update(|window, _| f32::from(window.viewport_size().width));
+            assert_eq!(
+                dividers.len(),
+                1,
+                "wrap {wrap}: one divider, got {dividers:?}"
+            );
+            let (left, width) = dividers[0];
+            // The pane starts at the window edge; single-row tabs may be scrolled.
+            assert!(
+                left <= 0.5,
+                "wrap {wrap}: divider starts at the pane edge, got {left}"
+            );
+            assert!(
+                width >= viewport - 1.,
+                "wrap {wrap}: divider spans the tab bar, got {width:?}"
+            );
+        }
     }
 
     #[gpui::test]
