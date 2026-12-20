@@ -330,7 +330,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn('script/desktop-release dependencies', ci)
         self.assertIn('script/test-desktop-benchmark', ci)
         for package in ['vim', 'theme_settings', 'git_ui', 'settings_ui', 'paths', 'language_tools', 'tab_switcher',
-                        'ui', 'onboarding', 'theme', 'askpass', 'client', 'sidebar', 'title_bar']:
+                        'ui', 'onboarding', 'theme', 'askpass', 'client', 'sidebar', 'title_bar', 'debugger_ui']:
             self.assertIn(f'-p {package} ', ci)
         for text in [ci, publish]:
             self.assertNotRegex(text, r'namespace-profile|self-hosted|pull_request_target')
