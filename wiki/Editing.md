@@ -6,6 +6,8 @@
 
 Open a folder, then press `Cmd+P` on macOS or `Ctrl+P` on Linux and Windows to find a file by name. Add Shift to open the command palette. These are the default shortcuts; a custom keymap can change them.
 
+Search for `worms: open settings` or `worms: open default settings` in the palette. Keymaps still use action names such as `zed::OpenSettings`. The built-in icon theme is **Worms (Default)**. Existing settings that use `Zed (Default)` still work.
+
 Use project search to find text across files. Split the editor to compare files side by side. Pin a tab to keep it apart from unpinned files. The back and forward buttons follow navigation history, not the order of tabs.
 
 Every tab has slanted ends. Hovering highlights the same shape, including the close button. The selected tab has the strongest highlight, gold in Apollo Dark. A dot marks unsaved changes.
@@ -50,3 +52,7 @@ Vim mode is on by default. Set `"vim_mode": false` to turn it off. Open **Open K
 ```
 
 Save the file, focus the editor and press Escape, then `;`. Insert mode still types a semicolon. Remove the binding to restore repeat-find. Add more bindings to the same object for other Normal-mode shortcuts.
+
+## Share support details
+
+Run `worms: about` or choose **About Worms**. The window shows the version, commit SHA, release channel, OS name and version, CPU architecture, and paths to the config folder, log file, data folder and extensions folder. **Copy Details** copies the same text to the clipboard, not the contents of those files. Check paths for private information before sharing.
