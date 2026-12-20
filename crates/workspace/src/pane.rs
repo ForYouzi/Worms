@@ -3741,7 +3741,8 @@ impl Pane {
     ) -> AnyElement {
         let pinned_tab_bar = self
             .configure_tab_bar_start(
-                TabBar::new("pinned_tab_bar"),
+                // The unpinned row below draws the divider for both rows.
+                TabBar::new("pinned_tab_bar").divider(false),
                 navigate_backward,
                 navigate_forward,
                 window,
@@ -9163,54 +9164,71 @@ mod tests {
         cx.simulate_resize(size(px(400.), px(600.)));
         cx.run_until_parked();
 
-        for wrap in [true, false] {
+        for (separate_pinned_row, wrap) in
+            [(false, true), (false, false), (true, true), (true, false)]
+        {
+            set_pinned_tabs_separate_row(cx, separate_pinned_row);
             set_tab_bar_wrap(cx, wrap);
+            pane.update_in(cx, |pane, window, cx| {
+                if separate_pinned_row && pane.pinned_tab_count == 0 {
+                    pane.pin_tab_at(0, window, cx);
+                }
+            });
             cx.run_until_parked();
-            let first = cx.debug_bounds("TAB-0").expect("first tab renders");
-            let last = cx.debug_bounds("TAB-11").expect("last tab renders");
+            let case = format!("separate pinned row {separate_pinned_row}, wrap {wrap}");
+            let tabs = [
+                "TAB-0", "TAB-1", "TAB-2", "TAB-3", "TAB-4", "TAB-5", "TAB-6", "TAB-7", "TAB-8",
+                "TAB-9", "TAB-10", "TAB-11",
+            ]
+            .into_iter()
+            .filter_map(|selector| cx.debug_bounds(selector))
+            .collect::<Vec<_>>();
+            let top = tabs
+                .iter()
+                .map(|tab| f32::from(tab.top()))
+                .fold(f32::MAX, f32::min);
+            let rows_bottom = tabs
+                .iter()
+                .map(|tab| f32::from(tab.bottom()))
+                .fold(f32::MIN, f32::max);
             let divider: gpui::Background = cx.read(|cx| cx.theme().colors().border).into();
-            // GPUI paints a solid border as thin strips filled with the border color.
+            // GPUI paints a solid border as the whole quad clipped to the strip.
             let dividers = cx.update(|window, _| {
                 let scale = window.scale_factor();
-                let (top, bottom) = (f32::from(first.top()), f32::from(last.bottom()) + 2.);
                 window
                     .painted_quads()
                     .into_iter()
+                    .filter(|quad| quad.background == divider)
                     .map(|quad| {
-                        // Border strips are the whole quad clipped to the strip.
                         let b = quad.bounds.intersect(&quad.content_mask.bounds);
                         (
-                            quad.background,
                             b.left().0 / scale,
                             b.top().0 / scale,
                             b.size.width.0 / scale,
                             b.size.height.0 / scale,
                         )
                     })
-                    .filter(|&(background, _, y, width, height)| {
-                        background == divider
-                            && height <= 1.5
-                            && width > height
-                            && (top..=bottom).contains(&y)
+                    .filter(|&(_, y, width, height)| {
+                        width > height && height > 0. && y >= top && y <= rows_bottom + 2.
                     })
-                    .map(|(_, x, _, width, _)| (x, width))
                     .collect::<Vec<_>>()
             });
             let viewport = cx.update(|window, _| f32::from(window.viewport_size().width));
-            assert_eq!(
-                dividers.len(),
-                1,
-                "wrap {wrap}: one divider, got {dividers:?}"
-            );
-            let (left, width) = dividers[0];
-            // The pane starts at the window edge; single-row tabs may be scrolled.
+            assert_eq!(dividers.len(), 1, "{case}: one divider, got {dividers:?}");
+            let (left, y, width, height) = dividers[0];
             assert!(
-                left <= 0.5,
-                "wrap {wrap}: divider starts at the pane edge, got {left}"
+                (height - 1.).abs() < 0.01,
+                "{case}: 1 px thick, got {height}"
             );
+            assert!(
+                (y - rows_bottom).abs() < 0.51,
+                "{case}: right under the last row at {rows_bottom}, got {y}"
+            );
+            // The pane starts at the window edge; single-row tabs may be scrolled.
+            assert!(left <= 0.5, "{case}: starts at the pane edge, got {left}");
             assert!(
                 width >= viewport - 1.,
-                "wrap {wrap}: divider spans the tab bar, got {width:?}"
+                "{case}: spans the tab bar, got {width}"
             );
         }
     }

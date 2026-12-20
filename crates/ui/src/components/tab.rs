@@ -520,7 +520,10 @@ mod tests {
                 let selected = cx.debug_bounds("TAB-0").expect("selected tab");
                 let inactive = cx.debug_bounds("TAB-1").expect("inactive tab");
                 assert_eq!(selected.size, inactive.size);
-                assert_eq!(selected.size.height, px(26.));
+                assert_eq!(
+                    selected.size.height,
+                    cx.update(|_, cx| Tab::container_height(cx))
+                );
                 for hovered in [selected, inactive] {
                     cx.simulate_mouse_move(hovered.center(), None, Modifiers::default());
                     let close = cx.debug_bounds("ICON-Close").expect("close");

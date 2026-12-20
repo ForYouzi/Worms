@@ -12,6 +12,7 @@ pub struct TabBar {
     end_children: SmallVec<[AnyElement; 2]>,
     scroll_handle: Option<ScrollHandle>,
     wrap: bool,
+    divider: bool,
 }
 
 impl TabBar {
@@ -23,6 +24,7 @@ impl TabBar {
             end_children: SmallVec::new(),
             scroll_handle: None,
             wrap: false,
+            divider: true,
         }
     }
 
@@ -36,6 +38,13 @@ impl TabBar {
     /// scrolling the tabs themselves.
     pub fn wrap(mut self, wrap: bool) -> Self {
         self.wrap = wrap;
+        self
+    }
+
+    /// Draws the line under the bar. Turn it off when another bar is stacked
+    /// below, so only the lowest bar draws the divider.
+    pub fn divider(mut self, divider: bool) -> Self {
+        self.divider = divider;
         self
     }
 
@@ -108,12 +117,16 @@ impl RenderOnce for TabBar {
             .flex()
             .flex_none()
             .w_full()
-            .when(!wrap, |this| this.h(Tab::container_height(cx) + px(1.)))
+            .when(!wrap, |this| {
+                let divider = if self.divider { px(1.) } else { px(0.) };
+                this.h(Tab::container_height(cx) + divider)
+            })
             .bg(cx.theme().colors().tab_bar_background)
             // One divider under the whole bar; tabs and slots draw no borders
             // of their own, so the line is never hidden behind a tab.
-            .border_b_1()
-            .border_color(cx.theme().colors().border)
+            .when(self.divider, |this| {
+                this.border_b_1().border_color(cx.theme().colors().border)
+            })
             .when(!self.start_children.is_empty(), |this| {
                 this.child(
                     h_flex()
