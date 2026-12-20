@@ -19,9 +19,11 @@
     },
   },
   {
-    "context": "Editor && vim_mode == normal && !menu",
+    // In Vim mode `;` opens command mode like `:`. Uncomment to make `;`
+    // repeat the last f/t/F/T find instead.
+    "context": "Editor && (vim_mode == normal || vim_mode == visual) && !menu",
     "bindings": {
-      // ";": ["workspace::SendKeystrokes", ":"]
+      // ";": "vim::RepeatFind"
     },
   },
 ]

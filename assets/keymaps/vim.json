@@ -234,6 +234,7 @@
       "a": "vim::InsertAfter",
       "ctrl-[": "editor::Cancel",
       ":": "command_palette::Toggle",
+      ";": "command_palette::Toggle",
       "c": "vim::PushChange",
       "shift-c": "vim::ChangeToEndOfLine",
       "d": "vim::PushDelete",
@@ -271,6 +272,7 @@
     "bindings": {
       "0": ["vim::Number", 0],
       ":": "vim::CountCommand",
+      ";": "vim::CountCommand",
       "%": "vim::GoToPercentage",
     },
   },
@@ -278,6 +280,7 @@
     "context": "vim_mode == visual",
     "bindings": {
       ":": "vim::VisualCommand",
+      ";": "vim::VisualCommand",
       "u": "vim::ConvertToLowerCase",
       "shift-u": "vim::ConvertToUpperCase",
       "shift-o": "vim::OtherEnd",
@@ -994,6 +997,7 @@
     "context": "!Editor && !Terminal",
     "bindings": {
       ":": "command_palette::Toggle",
+      ";": "command_palette::Toggle",
       "g /": "pane::DeploySearch",
       "] b": "pane::ActivateNextItem",
       "[ b": "pane::ActivatePreviousItem",
@@ -1028,6 +1032,7 @@
     "context": "ProjectPanel && not_editing",
     "bindings": {
       ":": "command_palette::Toggle",
+      ";": "command_palette::Toggle",
       "%": "project_panel::NewFile",
       "/": "project_panel::NewSearchInDirectory",
       "d": "project_panel::NewDirectory",
