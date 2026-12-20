@@ -5233,7 +5233,7 @@ pub fn render_item_indicator(item: Box<dyn ItemHandle>, cx: &App) -> Option<Indi
 }
 
 fn inactive_tab_color(cx: &App) -> Color {
-    Tab::inactive_color(Color::Placeholder, cx)
+    Tab::inactive_color(Color::Default, cx)
 }
 
 impl Render for DraggedTab {
@@ -9088,6 +9088,30 @@ mod tests {
     }
 
     #[gpui::test]
+    fn inactive_tab_uses_primary_text_when_readable(cx: &mut TestAppContext) {
+        init_test(cx);
+        cx.update(|cx| {
+            let mut theme = cx.theme().as_ref().clone();
+            let colors = &mut theme.styles.colors;
+            colors.tab_bar_background = gpui::rgb(0x141617).into();
+            colors.tab_inactive_background = gpui::rgb(0x242323).into();
+            colors.ghost_element_hover = gpui::rgba(0x3c383680).into();
+            colors.text = gpui::rgb(0xcfbc97).into();
+            colors.text_placeholder = gpui::rgb(0x938475).into();
+            let primary = colors.text;
+            let background = colors.tab_inactive_background;
+            theme::GlobalTheme::update_theme(cx, theme.into());
+            let (fill, hover) = Tab::inactive_backgrounds(cx);
+            assert_eq!(fill, background);
+            assert!(hover.l > fill.l);
+            assert_eq!(inactive_tab_color(cx).color(cx), primary);
+            for surface in [fill, hover] {
+                assert!(ui::utils::calculate_contrast_ratio(primary, surface) >= 4.5);
+            }
+        });
+    }
+
+    #[gpui::test]
     fn inactive_tab_ink_is_readable_on_the_fill_not_just_the_bar(cx: &mut TestAppContext) {
         init_test(cx);
         cx.update(|cx| {
@@ -9095,7 +9119,7 @@ mod tests {
             let colors = &mut theme.styles.colors;
             colors.tab_bar_background = gpui::black();
             colors.tab_inactive_background = gpui::rgb(0x444444).into();
-            colors.text_placeholder = gpui::rgb(0x888888).into();
+            colors.text = gpui::rgb(0x888888).into();
             colors.text_muted = colors.tab_inactive_background;
             let fill = colors.tab_inactive_background;
             theme::GlobalTheme::update_theme(cx, theme.into());

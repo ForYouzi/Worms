@@ -235,7 +235,7 @@ impl RenderOnce for Tab {
             (fill, fill, ink)
         } else {
             let (fill, hover) = inactive_fills(colors);
-            (fill, hover, inactive_ink(colors.text_muted, fill, hover))
+            (fill, hover, inactive_ink(colors.text, fill, hover))
         };
 
         let start_slot = h_flex()
@@ -402,7 +402,7 @@ mod tests {
     #[test]
     fn inactive_tabs_keep_readable_ink_on_distinct_idle_and_hover_fills() {
         for (bar, proposed) in [
-            (0x141617, 0x1d2021),
+            (0x141617, 0x242323),
             (0xf9f5d7, 0xf2e5bc),
             (0x000000, 0x000000),
             (0xffffff, 0xfefefe),
@@ -466,7 +466,16 @@ mod tests {
                     .close_side(self.side)
                     .toggle_state(ix == 0)
                     .start_slot::<Indicator>(Indicator::dot())
-                    .child(div().w(px(80.)))
+                    .child(
+                        gpui::canvas(
+                            |_, _, _| (),
+                            |bounds, _, window, _| {
+                                window.paint_quad(gpui::fill(bounds, window.text_style().color));
+                            },
+                        )
+                        .w(px(80.))
+                        .h(px(1.)),
+                    )
                     .end_slot(action)
             };
             h_flex()
@@ -506,6 +515,17 @@ mod tests {
                         assert!(calculate_contrast_ratio(fill, colors.tab_bar_background) >= 3.);
                         assert!(calculate_contrast_ratio(ink, fill) >= 4.5);
                         let quads = window.painted_quads();
+                        // The thin canvas in each content slot paints its inherited label ink.
+                        let (idle, hover) = Tab::inactive_backgrounds(cx);
+                        let primary = inactive_ink(colors.text, idle, hover);
+                        assert!(
+                            quads.iter().any(|quad| {
+                                quad.bounds.size.width == px(80.).scale(scale)
+                                    && inactive.scale(scale).contains(&quad.bounds.center())
+                                    && quad.background == Background::from(primary)
+                            }),
+                            "inactive tabs must inherit the primary label color"
+                        );
                         for (tab, action) in [(selected, close), (inactive, pin)] {
                             let [left, _, right, _] = tab_shape(tab);
                             let dot = quads

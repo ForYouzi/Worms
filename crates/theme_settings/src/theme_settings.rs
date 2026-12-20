@@ -523,7 +523,7 @@ mod tests {
         name: "Apollo Dark",
         appearance: Appearance::Dark,
         canvas: "#141617",
-        inactive_tab_fill: "#1d2021",
+        inactive_tab_fill: "#242323",
         active_tab_fill: "#fab529",
         active_tab_ink: "#141617",
         text_primary: "#cfbc97",
@@ -897,7 +897,7 @@ mod tests {
             }
             let inactive = colors.tab_inactive_background;
             for (role, ink) in [
-                ("text.placeholder", colors.text_placeholder),
+                ("text", colors.text),
                 ("icon", colors.icon),
                 ("icon.muted", colors.icon_muted),
                 ("error", status.error),
