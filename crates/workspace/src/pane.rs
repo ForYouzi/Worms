@@ -3741,7 +3741,8 @@ impl Pane {
     ) -> AnyElement {
         let pinned_tab_bar = self
             .configure_tab_bar_start(
-                TabBar::new("pinned_tab_bar"),
+                // The unpinned row below draws the divider for both rows.
+                TabBar::new("pinned_tab_bar").divider(false),
                 navigate_backward,
                 navigate_forward,
                 window,
@@ -3814,9 +3815,6 @@ impl Pane {
             .when(!self.wrap_tabs, |this| this.min_w_6())
             .h(Tab::container_height(cx))
             .flex_grow_1()
-            .when(self.wrap_tabs, |this| {
-                this.border_b_1().border_color(cx.theme().colors().border)
-            })
             // HACK: This empty child is currently necessary to force the drop target to appear
             // despite us setting a min width above.
             .child("")
@@ -9151,6 +9149,88 @@ mod tests {
         assert_eq!(params.text_color(), Color::Hidden);
         params.deemphasized = false;
         assert_eq!(params.text_color(), Color::Muted);
+    }
+
+    #[gpui::test]
+    async fn test_tab_bar_draws_one_full_width_divider(cx: &mut TestAppContext) {
+        init_test(cx);
+        let project = Project::test(FakeFs::new(cx.executor()), None, cx).await;
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| Workspace::test_new(project, window, cx));
+        let pane = workspace.read_with(cx, |workspace, _| workspace.active_pane().clone());
+        for label in ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L"] {
+            add_labeled_item(&pane, label, false, cx);
+        }
+        cx.simulate_resize(size(px(400.), px(600.)));
+        cx.run_until_parked();
+
+        for (separate_pinned_row, wrap) in
+            [(false, true), (false, false), (true, true), (true, false)]
+        {
+            set_pinned_tabs_separate_row(cx, separate_pinned_row);
+            set_tab_bar_wrap(cx, wrap);
+            pane.update_in(cx, |pane, window, cx| {
+                if separate_pinned_row && pane.pinned_tab_count == 0 {
+                    pane.pin_tab_at(0, window, cx);
+                }
+            });
+            cx.run_until_parked();
+            let case = format!("separate pinned row {separate_pinned_row}, wrap {wrap}");
+            let tabs = [
+                "TAB-0", "TAB-1", "TAB-2", "TAB-3", "TAB-4", "TAB-5", "TAB-6", "TAB-7", "TAB-8",
+                "TAB-9", "TAB-10", "TAB-11",
+            ]
+            .into_iter()
+            .filter_map(|selector| cx.debug_bounds(selector))
+            .collect::<Vec<_>>();
+            let top = tabs
+                .iter()
+                .map(|tab| f32::from(tab.top()))
+                .fold(f32::MAX, f32::min);
+            let rows_bottom = tabs
+                .iter()
+                .map(|tab| f32::from(tab.bottom()))
+                .fold(f32::MIN, f32::max);
+            let divider: gpui::Background = cx.read(|cx| cx.theme().colors().border).into();
+            // GPUI paints a solid border as the whole quad clipped to the strip.
+            let dividers = cx.update(|window, _| {
+                let scale = window.scale_factor();
+                window
+                    .painted_quads()
+                    .into_iter()
+                    .filter(|quad| quad.background == divider)
+                    .map(|quad| {
+                        let b = quad.bounds.intersect(&quad.content_mask.bounds);
+                        (
+                            b.left().0 / scale,
+                            b.top().0 / scale,
+                            b.size.width.0 / scale,
+                            b.size.height.0 / scale,
+                        )
+                    })
+                    .filter(|&(_, y, width, height)| {
+                        width > height && height > 0. && y >= top && y <= rows_bottom + 2.
+                    })
+                    .collect::<Vec<_>>()
+            });
+            let viewport = cx.update(|window, _| f32::from(window.viewport_size().width));
+            assert_eq!(dividers.len(), 1, "{case}: one divider, got {dividers:?}");
+            let (left, y, width, height) = dividers[0];
+            assert!(
+                (height - 1.).abs() < 0.01,
+                "{case}: 1 px thick, got {height}"
+            );
+            assert!(
+                (y - rows_bottom).abs() < 0.51,
+                "{case}: right under the last row at {rows_bottom}, got {y}"
+            );
+            // The pane starts at the window edge; single-row tabs may be scrolled.
+            assert!(left <= 0.5, "{case}: starts at the pane edge, got {left}");
+            assert!(
+                width >= viewport - 1.,
+                "{case}: spans the tab bar, got {width}"
+            );
+        }
     }
 
     #[gpui::test]

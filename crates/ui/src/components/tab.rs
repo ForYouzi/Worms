@@ -86,8 +86,11 @@ fn inactive_ink(preferred: Hsla, fill: Hsla, hover: Hsla) -> Hsla {
         .unwrap_or(ink)
 }
 
+/// Space between wrapped tab rows, split evenly above and below each shape.
+const TAB_ROW_GAP: Pixels = px(6.);
+
 fn tab_dimensions(tab_height: Pixels) -> (Pixels, Pixels) {
-    let height = (tab_height * 0.70).round();
+    let height = (tab_height - TAB_ROW_GAP).max(px(1.));
     (height, height * 4. / 9.)
 }
 
@@ -194,11 +197,12 @@ impl Tab {
     }
 
     pub fn content_height(cx: &App) -> Pixels {
-        DynamicSpacing::Base32.px(cx) - px(1.)
+        Self::container_height(cx) - px(1.)
     }
 
+    /// One tab row: the slanted shape plus the gap that separates rows.
     pub fn container_height(cx: &App) -> Pixels {
-        DynamicSpacing::Base32.px(cx)
+        (DynamicSpacing::Base32.px(cx) * 0.70).round() + TAB_ROW_GAP
     }
 }
 
@@ -355,21 +359,33 @@ mod tests {
     use gpui::{Background, Modifiers, TestAppContext, rgb, size};
 
     #[test]
-    fn tab_shape_spans_the_tab_with_parallel_slashes() {
-        for scale in [1., 2.] {
-            let bounds = Bounds::new(point(px(15.), px(9.)), size(px(168.), px(26.)))
-                .map(|value| value * scale);
+    fn tab_shape_leaves_a_six_pixel_row_gap_and_keeps_parallel_slashes() {
+        for height in [px(24.), px(26.), px(30.)] {
+            let bounds = Bounds::new(point(px(15.), px(9.)), size(px(168.), height));
+            let shape = height - px(6.);
+            let shift = shape * 4. / 9.;
+            let top = px(9.) + px(3.);
             assert_eq!(
                 tab_shape(bounds),
                 [
-                    point(px(23.), px(13.)),
-                    point(px(183.), px(13.)),
-                    point(px(175.), px(31.)),
-                    point(px(15.), px(31.)),
+                    point(px(15.) + shift, top),
+                    point(px(183.), top),
+                    point(px(183.) - shift, top + shape),
+                    point(px(15.), top + shape),
                 ]
-                .map(|corner| corner * scale)
             );
         }
+    }
+
+    #[gpui::test]
+    fn tab_rows_are_the_shape_height_plus_a_six_pixel_gap(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let settings = settings::SettingsStore::test(cx);
+            cx.set_global(settings);
+            theme_settings::init(theme::LoadThemes::JustBase, cx);
+            let shape = (DynamicSpacing::Base32.px(cx) * 0.70).round();
+            assert_eq!(Tab::container_height(cx), shape + px(6.));
+        });
     }
 
     #[test]
@@ -504,7 +520,10 @@ mod tests {
                 let selected = cx.debug_bounds("TAB-0").expect("selected tab");
                 let inactive = cx.debug_bounds("TAB-1").expect("inactive tab");
                 assert_eq!(selected.size, inactive.size);
-                assert_eq!(selected.size.height, px(26.));
+                assert_eq!(
+                    selected.size.height,
+                    cx.update(|_, cx| Tab::container_height(cx))
+                );
                 for hovered in [selected, inactive] {
                     cx.simulate_mouse_move(hovered.center(), None, Modifiers::default());
                     let close = cx.debug_bounds("ICON-Close").expect("close");

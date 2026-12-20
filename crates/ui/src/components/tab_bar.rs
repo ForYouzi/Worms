@@ -12,6 +12,7 @@ pub struct TabBar {
     end_children: SmallVec<[AnyElement; 2]>,
     scroll_handle: Option<ScrollHandle>,
     wrap: bool,
+    divider: bool,
 }
 
 impl TabBar {
@@ -23,6 +24,7 @@ impl TabBar {
             end_children: SmallVec::new(),
             scroll_handle: None,
             wrap: false,
+            divider: true,
         }
     }
 
@@ -36,6 +38,13 @@ impl TabBar {
     /// scrolling the tabs themselves.
     pub fn wrap(mut self, wrap: bool) -> Self {
         self.wrap = wrap;
+        self
+    }
+
+    /// Draws the line under the bar. Turn it off when another bar is stacked
+    /// below, so only the lowest bar draws the divider.
+    pub fn divider(mut self, divider: bool) -> Self {
+        self.divider = divider;
         self
     }
 
@@ -108,15 +117,22 @@ impl RenderOnce for TabBar {
             .flex()
             .flex_none()
             .w_full()
-            .when(!wrap, |this| this.h(Tab::container_height(cx)))
+            .when(!wrap, |this| {
+                let divider = if self.divider { px(1.) } else { px(0.) };
+                this.h(Tab::container_height(cx) + divider)
+            })
             .bg(cx.theme().colors().tab_bar_background)
+            // One divider under the whole bar; tabs and slots draw no borders
+            // of their own, so the line is never hidden behind a tab.
+            .when(self.divider, |this| {
+                this.border_b_1().border_color(cx.theme().colors().border)
+            })
             .when(!self.start_children.is_empty(), |this| {
                 this.child(
                     h_flex()
                         .flex_none()
                         .gap(DynamicSpacing::Base04.rems(cx))
                         .px(DynamicSpacing::Base06.rems(cx))
-                        .border_b_1()
                         .border_r_1()
                         .border_color(cx.theme().colors().border)
                         .when(wrap, |this| this.self_start().h(Tab::container_height(cx)))
@@ -134,15 +150,6 @@ impl RenderOnce for TabBar {
                         .flex_1()
                         .h_full()
                         .overflow_x_hidden()
-                        .child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .size_full()
-                                .border_b_1()
-                                .border_color(cx.theme().colors().border),
-                        )
                         .child(
                             h_flex()
                                 .id("tabs")
@@ -162,7 +169,6 @@ impl RenderOnce for TabBar {
                         .gap(DynamicSpacing::Base04.rems(cx))
                         .px(DynamicSpacing::Base06.rems(cx))
                         .border_color(cx.theme().colors().border)
-                        .border_b_1()
                         .border_l_1()
                         .when(wrap, |this| this.self_start().h(Tab::container_height(cx)))
                         .children(self.end_children),
