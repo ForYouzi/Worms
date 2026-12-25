@@ -2,7 +2,6 @@
     clippy::disallowed_methods,
     reason = "build helper used only from build scripts"
 )]
-#![cfg(target_os = "windows")]
 
 use std::process::Command;
 
@@ -38,37 +37,26 @@ fn product_version() -> String {
     format!("{pkg_version}+{metadata}")
 }
 
-const ICON_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../zed/resources/windows");
-const MANIFEST_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/resources/manifest.xml");
-
-pub enum Target {
-    Zed,
-    Cli,
-    AutoUpdateHelper,
-}
-
-fn resource_path(path: &std::path::Path) -> String {
-    println!("cargo:rerun-if-changed={}", path.display());
-    path.to_string_lossy().replace('\\', "\\\\")
-}
-
-pub fn compile(target: Target) -> Result<(), Box<dyn std::error::Error>> {
-    let channel = option_env!("RELEASE_CHANNEL").unwrap_or("dev");
-    let (icon_filename, product_name) = match channel {
+pub fn compile() -> Result<(), Box<dyn std::error::Error>> {
+    let channel = std::env::var("RELEASE_CHANNEL").unwrap_or_default();
+    let (icon_filename, product_name) = match channel.as_str() {
         "stable" => ("app-icon.ico", "Worms"),
         "preview" => ("app-icon-preview.ico", "Worms Preview"),
         "nightly" => ("app-icon-nightly.ico", "Worms Nightly"),
         _ => ("app-icon-dev.ico", "Worms Dev"),
     };
-    let icon = resource_path(&std::path::Path::new(ICON_DIR).join(icon_filename));
-    let extra_resource = match target {
-        Target::Zed | Target::Cli => String::new(),
-        Target::AutoUpdateHelper => format!(
-            "1 24 \"{}\"\n{}",
-            resource_path(MANIFEST_PATH.as_ref()),
-            include_str!("../resources/update_dialog.rc").replace("Zed", product_name)
-        ),
+    // Keep checkout paths out of the generated .rc and its preprocessed copy.
+    // Both rc.exe and llvm-rc search the directory containing the resources.
+    let out_dir = std::path::PathBuf::from(std::env::var("OUT_DIR")?);
+    let stage = |path: &str, name: &str| -> std::io::Result<()> {
+        println!("cargo:rerun-if-changed={path}");
+        std::fs::copy(path, out_dir.join(name))?;
+        Ok(())
     };
+    stage(
+        &format!("../zed/resources/windows/{icon_filename}"),
+        icon_filename,
+    )?;
 
     let pkg_version = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
     let product_version = product_version();
@@ -84,15 +72,9 @@ pub fn compile(target: Target) -> Result<(), Box<dyn std::error::Error>> {
         version_parts.next().unwrap_or(0),
     );
 
-    // The resource paths can contain non-ASCII characters (e.g. when the
-    // repository lives under a path with such characters). Rust Strings are
-    // encoded using UTF-8, but rc.exe decodes the .rc file using the ANSI code
-    // page by default, which mangles those paths and makes it fail to find the
-    // referenced files, so specify UTF-8 decoding.
     let rc_content = format!(
         r#"#pragma code_page(65001)
-1 ICON "{icon}"
-{extra_resource}
+1 ICON "{icon_filename}"
 
 1 VERSIONINFO
 FILEVERSION {file_version}
@@ -123,7 +105,6 @@ END
 "#
     );
 
-    let out_dir = std::path::PathBuf::from(std::env::var("OUT_DIR")?);
     let rc_path = out_dir.join("zed_resources.rc");
     std::fs::write(&rc_path, rc_content)?;
 
@@ -134,9 +115,7 @@ END
         }
     }
 
-    embed_resource::compile(&rc_path, embed_resource::NONE)
-        .manifest_optional()
-        .unwrap();
+    embed_resource::compile(&rc_path, embed_resource::NONE).manifest_required()?;
 
     Ok(())
 }

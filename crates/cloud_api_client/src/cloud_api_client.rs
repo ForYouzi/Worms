@@ -1,4 +1,3 @@
-mod llm_token;
 mod websocket;
 
 use std::sync::Arc;
@@ -14,8 +13,6 @@ use parking_lot::RwLock;
 use serde::{Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
-pub use llm_token::LlmApiToken;
-
 /// Resolves service routes from a Zed website or an explicit server base.
 pub trait CloudUrlExt {
     fn build_cloud_url(&self, path: &str) -> Result<Url>;
@@ -23,8 +20,6 @@ pub trait CloudUrlExt {
         let query = serde_urlencoded::to_string(query)?;
         self.build_cloud_url(&format!("{path}?{query}"))
     }
-
-    fn build_llm_url(&self, path: &str, query: &[(&str, &str)]) -> Result<Url>;
 }
 
 impl CloudUrlExt for HttpClientWithUrl {
@@ -32,12 +27,6 @@ impl CloudUrlExt for HttpClientWithUrl {
         let base = self.base_url();
         let base = service_base(&base, "https://cloud.zed.dev");
         Ok(Url::parse(&format!("{base}{path}"))?)
-    }
-
-    fn build_llm_url(&self, path: &str, query: &[(&str, &str)]) -> Result<Url> {
-        let base = self.base_url();
-        let base = service_base(&base, "https://llm-staging.zed.dev");
-        Ok(Url::parse_with_params(&format!("{base}{path}"), query)?)
     }
 }
 
@@ -157,30 +146,6 @@ impl CloudApiClient {
 
         self.send_authenticated_json_request(request_builder, AsyncBody::default())
             .await
-    }
-
-    async fn create_llm_token(
-        &self,
-        system_id: Option<String>,
-        organization_id: OrganizationId,
-    ) -> Result<CreateLlmTokenResponse, ClientApiError> {
-        let request_builder = Request::builder()
-            .method(Method::POST)
-            .uri(
-                self.http_client
-                    .build_cloud_url("/client/llm_tokens")
-                    .map_err(ClientApiError::RequestBuildFailed)?
-                    .as_ref(),
-            )
-            .when_some(system_id, |builder, system_id| {
-                builder.header(ZED_SYSTEM_ID_HEADER_NAME, system_id)
-            });
-
-        self.send_authenticated_json_request(
-            request_builder,
-            Json(CreateLlmTokenBody { organization_id }),
-        )
-        .await
     }
 
     pub async fn update_system_settings(
@@ -376,10 +341,6 @@ mod tests {
         assert_eq!(
             client.build_cloud_url("/client/users/me")?.as_str(),
             "https://cloud.zed.dev/client/users/me"
-        );
-        assert_eq!(
-            client.build_llm_url("/models", &[("q", "a+b")])?.as_str(),
-            "https://llm-staging.zed.dev/models?q=a%2Bb"
         );
         client.set_base_url("http://localhost:3000");
         assert_eq!(

@@ -23,7 +23,6 @@ debug-embed = ["dep:rust-embed", "util/debug-embed"]
 test-support = ["fs/test-support"]
 
 [dependencies]
-agent_skills.workspace = true
 anyhow.workspace = true
 async-channel.workspace = true
 askpass.workspace = true
@@ -83,11 +82,6 @@ libc.workspace = true
 nix = { workspace = true, features = ["signal", "socket", "user"] }
 
 [dev-dependencies]
-acp_thread.workspace = true
-action_log.workspace = true
-agent = { workspace = true, features = ["test-support"] }
-agent-client-protocol.workspace = true
-agent_servers.workspace = true
 client = { workspace = true, features = ["test-support"] }
 clock = { workspace = true, features = ["test-support"] }
 ctor.workspace = true
@@ -96,10 +90,8 @@ fs = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
 http_client = { workspace = true, features = ["test-support"] }
 language = { workspace = true, features = ["test-support"] }
-language_model = { workspace = true, features = ["test-support"] }
 languages = { workspace = true, features = ["test-support"] }
 lsp = { workspace = true, features = ["test-support"] }
-pretty_assertions.workspace = true
 project = { workspace = true, features = ["test-support"] }
 remote = { workspace = true, features = ["test-support"] }
 serde_json.workspace = true

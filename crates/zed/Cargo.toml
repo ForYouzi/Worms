@@ -2,7 +2,7 @@
 description = "Worms desktop text editor."
 edition.workspace = true
 name = "zed"
-version = "0.0.6"
+version = "0.0.7"
 publish.workspace = true
 license = "GPL-3.0-or-later"
 default-run = "worms"
@@ -154,7 +154,6 @@ repl.workspace = true
 reqwest = { workspace = true, features = ["multipart"] }
 reqwest_client.workspace = true
 rope.workspace = true
-sandbox.workspace = true
 search.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -206,11 +205,8 @@ nix = { workspace = true, features = ["user"] }
 etw_tracing.workspace = true
 windows = { workspace = true, features = ["Win32_System_Console", "Win32_System_Pipes"] }
 
-[target.'cfg(target_os = "windows")'.build-dependencies]
+[build-dependencies]
 windows_resources.workspace = true
-
-[target.'cfg(target_os = "linux")'.dependencies]
-sandbox_linux.workspace = true
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
 gpui = { workspace = true, features = ["profiler", "wayland", "x11"] }
@@ -252,7 +248,6 @@ identifier = "org.worms.editor-Dev"
 name = "Worms Dev"
 category = "Developer Tool"
 osx_minimum_system_version = "12.0"
-osx_info_plist_exts = ["resources/info/*"]
 osx_url_schemes = ["worms"]
 
 [package.metadata.bundle-nightly]
@@ -261,7 +256,6 @@ identifier = "org.worms.editor-Nightly"
 name = "Worms Nightly"
 category = "Developer Tool"
 osx_minimum_system_version = "12.0"
-osx_info_plist_exts = ["resources/info/*"]
 osx_url_schemes = ["worms"]
 
 [package.metadata.bundle-preview]
@@ -270,7 +264,6 @@ identifier = "org.worms.editor-Preview"
 name = "Worms Preview"
 category = "Developer Tool"
 osx_minimum_system_version = "12.0"
-osx_info_plist_exts = ["resources/info/*"]
 osx_url_schemes = ["worms"]
 
 [package.metadata.bundle-stable]
@@ -279,7 +272,6 @@ identifier = "org.worms.editor"
 name = "Worms"
 category = "Developer Tool"
 osx_minimum_system_version = "12.0"
-osx_info_plist_exts = ["resources/info/*"]
 osx_url_schemes = ["worms"]
 
 [package.metadata.cargo-shear]

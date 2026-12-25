@@ -55,6 +55,10 @@ To make `;` repeat the last find in Normal and Visual mode instead, open **Open 
 
 Save the file and press Escape. `:` still opens command mode, and Insert mode still types a semicolon. Add more bindings to the same object for other Vim shortcuts.
 
+## Use Helix keys
+
+Set `"helix_mode": true` to use Helix keys. In Normal mode and in panels, press `Space W`, then an arrow key to focus the pane in that direction, `Shift+H/J/K/L` to swap with a neighbor, or `W` to focus the next pane. In Helix mode, `Ctrl+W` followed by `Shift+H/J/K/L` also swaps panes. In Vim mode, those keys still move the pane.
+
 ## Share support details
 
 Run `worms: about` or choose **About Worms**. The window shows the version, commit SHA, release channel, OS name and version, CPU architecture, and paths to the config folder, log file, data folder and extensions folder. **Copy Details** copies the same text to the clipboard, not the contents of those files. Check paths for private information before sharing.

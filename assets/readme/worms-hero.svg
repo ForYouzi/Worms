@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="380" viewBox="0 0 1200 380" role="img" aria-labelledby="title description">
   <title id="title">Worms</title>
-  <desc id="description">A folded gold worm forms a W against dark contour lines. Below it, a tab strip shows the slanted gold selected tab and slanted dark tabs whose names are colored by Git status. Inspired by and forked from Zed. v0.0.6</desc>
+  <desc id="description">A folded gold worm forms a W against dark contour lines. Below it, a tab strip shows the slanted gold selected tab and slanted dark tabs whose names are colored by Git status. Inspired by and forked from Zed. v0.0.7</desc>
   <defs>
     <path id="contour" d="M483 -296 773 296 887 85 955 296 1289 -298"/>
     <linearGradient id="gold" gradientUnits="userSpaceOnUse" x1="0" y1="358" x2="0" y2="728">
@@ -85,5 +85,5 @@
     <path d="M579 282H695L679 318H563Z" fill="#242323"/>
     <text x="591" y="306" fill="#d3869b">merge.rs</text>
   </g>
-  <text x="76" y="360" fill="#ffc332" font-family="Menlo, Consolas, monospace" font-size="22" font-weight="bold">v0.0.6</text>
+  <text x="76" y="360" fill="#ffc332" font-family="Menlo, Consolas, monospace" font-size="22" font-weight="bold">v0.0.7</text>
 </svg>

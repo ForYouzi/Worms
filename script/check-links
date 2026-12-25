@@ -1,9 +1,0 @@
-#!/usr/bin/env bash
-set -euo pipefail
-cd "$(dirname "$0")/.."
-script/wiki check
-case "${1:-local}" in
-    local) ;;
-    all) lychee --config .config/lychee.toml --no-progress 'wiki/*.md' ;;
-    *) printf 'Usage: %s [local|all]\n' "$0" >&2; exit 2 ;;
-esac

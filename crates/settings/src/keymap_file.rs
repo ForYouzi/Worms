@@ -1584,7 +1584,7 @@ mod tests {
     use unindent::Unindent;
 
     use crate::{
-        KeybindSource, KeymapFile,
+        BaseKeymap, KeybindSource, KeymapFile, SettingsAssets,
         keymap_file::{KeybindUpdateOperation, KeybindUpdateTarget},
     };
 
@@ -1599,6 +1599,7 @@ mod tests {
             "keymaps/linux/jetbrains.json",
             "keymaps/macos/jetbrains.json",
             crate::VIM_KEYMAP_PATH,
+            crate::HELIX_KEYMAP_PATH,
         ] {
             let text = util::asset_str::<crate::SettingsAssets>(path);
             let sections = KeymapFile::parse(&text)?;
@@ -1641,6 +1642,19 @@ mod tests {
                     actions.contains(&"call_hierarchy::ToggleDirection"),
                     "{path}"
                 );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn all_base_keymaps_are_available_and_parse() -> anyhow::Result<()> {
+        use anyhow::Context as _;
+
+        for (_, keymap) in BaseKeymap::OPTIONS {
+            if let Some(path) = keymap.asset_path() {
+                let contents = util::asset_str::<SettingsAssets>(path);
+                KeymapFile::parse(&contents).with_context(|| format!("Invalid keymap: {path}"))?;
             }
         }
         Ok(())

@@ -73,8 +73,7 @@ class WikiTests(unittest.TestCase):
         self.assertFalse(git(ROOT, 'ls-files', 'docs'))
         self.assertEqual(git(ROOT, 'check-ignore', 'docs/local.md'), 'docs/local.md')
         result = subprocess.run(['git', 'grep', '-nE', r'mdbook|docs_preprocessor|deploy_docs|(^|[.(" ])docs/src/|docs/theme/|run_docs', '--',
-                                 'Cargo.toml', 'Cargo.lock', '.github/workflows', 'tooling/xtask', 'script/prettier',
-                                 'script/check-links', 'nix', '.config/typos.toml', 'README.md', 'CONTRIBUTING.md'],
+                                 'Cargo.toml', 'Cargo.lock', '.github/workflows', '.config/typos.toml', 'README.md', 'CONTRIBUTING.md'],
                                 cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
 

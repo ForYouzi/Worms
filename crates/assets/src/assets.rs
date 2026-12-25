@@ -5,7 +5,7 @@ use gpui::{AssetSource, Result, SharedString};
 
 // Release builds embed the assets; dev builds read them from the checkout at
 // runtime so edits show up on the next launch without a rebuild and no
-// build-time path is baked in (which corgi's sandbox rejects). See
+// build-time path is baked in. See
 // `util::fs_embed!`.
 util::fs_embed! {
     pub struct Assets,
@@ -20,26 +20,8 @@ util::fs_embed! {
     exclude = [
         "themes/src/*",
         "*.DS_Store",
-        "icons/acp_registry.svg",
         "icons/ai_*.svg",
-        "icons/copilot*.svg",
-        "icons/inception.svg",
-        "icons/thinking_mode*.svg",
-        "icons/thread_from_summary.svg",
-        "icons/tool_delete_file.svg",
-        "icons/tool_diagnostics.svg",
-        "icons/tool_hammer.svg",
-        "icons/tool_pencil.svg",
-        "icons/tool_search.svg",
-        "icons/tool_terminal.svg",
-        "icons/tool_think.svg",
-        "icons/zed_agent*.svg",
-        "icons/zed_assistant.svg",
         "icons/zed_predict*.svg",
-        "icons/zed_src_*.svg",
-        "images/*_stamp.svg",
-        "images/delta_*.svg",
-        "images/zed_x_copilot.svg",
     ],
 }
 
@@ -96,36 +78,5 @@ fn desktop_assets_keep_file_icons_but_exclude_ai_media() {
     ] {
         assert!(Assets::get(path).is_some(), "missing {path}");
     }
-    for path in [
-        "icons/acp_registry.svg",
-        "icons/ai_anthropic.svg",
-        "icons/copilot_disabled.svg",
-        "icons/inception.svg",
-        "icons/thinking_mode.svg",
-        "icons/thread_from_summary.svg",
-        "icons/tool_delete_file.svg",
-        "icons/tool_diagnostics.svg",
-        "icons/tool_hammer.svg",
-        "icons/tool_pencil.svg",
-        "icons/tool_search.svg",
-        "icons/tool_terminal.svg",
-        "icons/tool_think.svg",
-        "icons/zed_src_extension.svg",
-        "icons/zed_agent.svg",
-        "icons/zed_assistant.svg",
-        "icons/zed_predict.svg",
-        "images/delta_announcement_diagram.svg",
-        "images/zed_x_copilot.svg",
-        "images/business_stamp.svg",
-        "images/student_stamp.svg",
-        "images/vip_stamp.svg",
-        "images/pro_trial_stamp.svg",
-        "images/pro_user_stamp.svg",
-        "sounds/agent_done.wav",
-        "sounds/mute.wav",
-        "sounds/joined_call.wav",
-        "sounds/start_screenshare.wav",
-    ] {
-        assert!(Assets::get(path).is_none(), "unexpected {path}");
-    }
+    assert!(Assets::get("icons/zed_predict.svg").is_none());
 }

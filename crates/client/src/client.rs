@@ -1,8 +1,6 @@
 #[cfg(any(test, feature = "test-support"))]
 pub mod test;
 
-#[cfg(feature = "llm-token")]
-mod llm_token;
 mod proxy;
 pub mod telemetry;
 pub mod user;
@@ -16,12 +14,8 @@ use async_tungstenite::tungstenite::{
 };
 use clock::SystemClock;
 pub use cloud_api_client::CloudUrlExt;
-#[cfg(feature = "llm-token")]
-use cloud_api_client::LlmApiToken;
 use cloud_api_client::websocket_protocol::MessageToClient;
 use cloud_api_client::{ClientApiError, CloudApiClient};
-#[cfg(feature = "llm-token")]
-use cloud_api_types::OrganizationId;
 use credentials_provider::CredentialsProvider;
 use feature_flags::FeatureFlagAppExt as _;
 use futures::{
@@ -58,8 +52,6 @@ use tokio::net::TcpStream;
 use url::Url;
 use util::{ConnectionResult, ResultExt};
 
-#[cfg(feature = "llm-token")]
-pub use llm_token::*;
 pub use rpc::*;
 pub use telemetry_events::Event;
 pub use user::*;
@@ -1676,86 +1668,6 @@ impl Client {
         })
     }
 
-    #[cfg(feature = "llm-token")]
-    pub async fn cached_llm_token(
-        &self,
-        llm_token: &LlmApiToken,
-        organization_id: OrganizationId,
-    ) -> Result<String, ClientApiError> {
-        self.account_provider()?;
-        let system_id = self.telemetry().system_id().map(|x| x.to_string());
-        let cloud_client = self.cloud_client();
-        let result = llm_token
-            .cached(&cloud_client, system_id, organization_id)
-            .await;
-        if let Err(ClientApiError::Unauthorized) = result {
-            self.request_sign_out();
-        }
-        result
-    }
-
-    /// Sends an authenticated request to the Zed LLM service, retrying once
-    /// with a refreshed token if the server signals that the cached LLM
-    /// token is expired or otherwise rejected. Returns the raw response so
-    /// callers can inspect headers and stream the body.
-    #[cfg(feature = "llm-token")]
-    pub async fn authenticated_llm_request(
-        &self,
-        llm_token: &LlmApiToken,
-        organization_id: OrganizationId,
-        build_request: impl Fn(&str) -> Result<http_client::Request<http_client::AsyncBody>>,
-    ) -> Result<http_client::Response<http_client::AsyncBody>> {
-        let http_client = self.http_client();
-        let token = self
-            .cached_llm_token(llm_token, organization_id.clone())
-            .await?;
-        let response = http_client.send(build_request(&token)?).await?;
-        if !response.needs_llm_token_refresh()
-            && response.status() != http_client::http::StatusCode::UNAUTHORIZED
-        {
-            return Ok(response);
-        }
-        log::info!("LLM token rejected; refreshing and retrying request");
-        let token = self.refresh_llm_token(llm_token, organization_id).await?;
-        http_client.send(build_request(&token)?).await
-    }
-
-    #[cfg(feature = "llm-token")]
-    pub async fn refresh_llm_token(
-        &self,
-        llm_token: &LlmApiToken,
-        organization_id: OrganizationId,
-    ) -> Result<String, ClientApiError> {
-        self.account_provider()?;
-        let system_id = self.telemetry().system_id().map(|x| x.to_string());
-        let cloud_client = self.cloud_client();
-        let result = llm_token
-            .refresh(&cloud_client, system_id, organization_id)
-            .await;
-        if let Err(ClientApiError::Unauthorized) = result {
-            self.request_sign_out();
-        }
-        result
-    }
-
-    #[cfg(feature = "llm-token")]
-    pub async fn clear_and_refresh_llm_token(
-        &self,
-        llm_token: &LlmApiToken,
-        organization_id: OrganizationId,
-    ) -> Result<String, ClientApiError> {
-        self.account_provider()?;
-        let system_id = self.telemetry().system_id().map(|x| x.to_string());
-        let cloud_client = self.cloud_client();
-        let result = llm_token
-            .clear_and_refresh(&cloud_client, system_id, organization_id)
-            .await;
-        if let Err(ClientApiError::Unauthorized) = result {
-            self.request_sign_out();
-        }
-        result
-    }
-
     pub async fn sign_out(self: &Arc<Self>, cx: &AsyncApp) {
         let Some(provider) = &self.credentials_provider else {
             return;
@@ -2253,55 +2165,6 @@ mod tests {
         );
         client.override_authenticate(|_| panic!("unexpected authentication"));
         assert!(client.sign_in(false, &cx.to_async()).await.is_err());
-    }
-
-    #[cfg(feature = "llm-token")]
-    #[gpui::test]
-    async fn test_anonymous_client_does_not_reuse_or_clear_legacy_tokens(cx: &mut TestAppContext) {
-        init_test(cx);
-        let legacy = CloudApiClient::new(FakeHttpClient::create(|_| async {
-            Ok(http_client::Response::new(r#"{"token":"legacy"}"#.into()))
-        }));
-        legacy.set_credentials(42, "fake".into());
-        let token = LlmApiToken::default();
-        let organization = OrganizationId("test".into());
-        assert!(
-            token
-                .cached(&legacy, None, organization.clone())
-                .await
-                .is_ok()
-        );
-        legacy.clear_credentials();
-
-        let client = cx.update(|cx| {
-            Client::new_anonymous(
-                Arc::new(FakeSystemClock::new()),
-                FakeHttpClient::create(|_| async { panic!("unexpected token request") }),
-                cx,
-            )
-        });
-        assert!(matches!(
-            client.cached_llm_token(&token, organization.clone()).await,
-            Err(ClientApiError::NotSignedIn)
-        ));
-        assert!(matches!(
-            client.refresh_llm_token(&token, organization.clone()).await,
-            Err(ClientApiError::NotSignedIn)
-        ));
-        assert!(matches!(
-            client
-                .clear_and_refresh_llm_token(&token, organization.clone())
-                .await,
-            Err(ClientApiError::NotSignedIn)
-        ));
-        assert_eq!(
-            token
-                .cached(&legacy, None, organization)
-                .await
-                .as_deref()
-                .ok(),
-            Some("legacy")
-        );
     }
 
     #[gpui::test(iterations = 10)]

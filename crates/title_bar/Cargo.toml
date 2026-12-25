@@ -14,7 +14,6 @@ doctest = false
 
 [features]
 default = []
-collab = ["dep:call"]
 
 test-support = [
     "gpui/test-support",
@@ -27,7 +26,6 @@ test-support = [
 
 [dependencies]
 platform_title_bar.workspace = true
-call = { workspace = true, optional = true }
 chrono.workspace = true
 db.workspace = true
 git_ui_core.workspace = true
