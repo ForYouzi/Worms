@@ -1,6 +1,4 @@
 mod application_menu;
-#[cfg(feature = "collab")]
-pub mod collab;
 mod onboarding_banner;
 
 use crate::application_menu::{ApplicationMenu, show_menus};

@@ -2,8 +2,6 @@ mod extension;
 pub mod internal_api;
 mod known_or_unknown;
 mod plan;
-#[cfg(feature = "predict-edits")]
-mod settled_edit_predictions;
 mod timestamp;
 pub mod websocket_protocol;
 
@@ -16,8 +14,6 @@ use uuid::Uuid;
 pub use crate::extension::*;
 pub use crate::known_or_unknown::*;
 pub use crate::plan::*;
-#[cfg(feature = "predict-edits")]
-pub use crate::settled_edit_predictions::*;
 pub use crate::timestamp::Timestamp;
 
 pub const ZED_SYSTEM_ID_HEADER_NAME: &str = "x-zed-system-id";
@@ -106,19 +102,6 @@ pub struct OrganizationConfiguration {
 pub struct OrganizationEditPredictionConfiguration {
     pub is_enabled: bool,
     pub is_feedback_enabled: bool,
-}
-
-#[derive(Debug, PartialEq, Clone, Serialize, Deserialize)]
-pub struct LlmToken(pub String);
-
-#[derive(Debug, PartialEq, Clone, Serialize, Deserialize)]
-pub struct CreateLlmTokenBody {
-    pub organization_id: OrganizationId,
-}
-
-#[derive(Debug, PartialEq, Clone, Serialize, Deserialize)]
-pub struct CreateLlmTokenResponse {
-    pub token: LlmToken,
 }
 
 #[derive(Debug, Default, PartialEq, Clone, Serialize, Deserialize)]

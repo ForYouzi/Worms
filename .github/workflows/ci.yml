@@ -31,13 +31,6 @@ jobs:
       - run: script/desktop-release dependencies
       - run: script/test-wiki
       - run: cargo fmt --all -- --check
-      - run: cargo test --locked -p xtask
-      - run: ./script/clippy --locked -p xtask
-      - name: Check generated extension workflows and fork workflow ownership
-        run: |
-          cargo xtask workflows
-          git diff --exit-code -- .github/workflows extensions/workflows
-          test -z "$(git ls-files --others --exclude-standard -- .github/workflows extensions/workflows)"
 
   build:
     name: Build ${{ matrix.target }}

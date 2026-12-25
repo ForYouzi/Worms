@@ -6,10 +6,6 @@ use cloud_api_client::{
     GetAuthenticatedUserResponse, KnownOrUnknown, Organization, OrganizationId, Plan, PlanInfo,
     UpdateSystemSettingsBody,
 };
-#[cfg(feature = "llm-token")]
-use cloud_api_types::{
-    EDIT_PREDICTIONS_USAGE_AMOUNT_HEADER_NAME, EDIT_PREDICTIONS_USAGE_LIMIT_HEADER_NAME,
-};
 use cloud_api_types::{OrganizationConfiguration, UsageLimit};
 use collections::{HashMap, HashSet, hash_map::Entry};
 use derive_more::Deref;
@@ -19,12 +15,8 @@ use gpui::{
     App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, SharedString, SharedUri, Task,
     TaskExt, WeakEntity,
 };
-#[cfg(feature = "llm-token")]
-use http_client::http::{HeaderMap, HeaderValue};
 use postage::{sink::Sink, watch};
 use rpc::proto::{RequestMessage, UsersResponse};
-#[cfg(feature = "llm-token")]
-use std::str::FromStr as _;
 use std::sync::{Arc, Weak};
 use text::ReplicaId;
 use util::{ResultExt, TryFutureExt as _};
@@ -803,16 +795,6 @@ impl UserStore {
         self.plan() == Some(Plan::ZedFree)
     }
 
-    #[cfg(feature = "llm-token")]
-    pub fn update_edit_prediction_usage(
-        &mut self,
-        usage: EditPredictionUsage,
-        cx: &mut Context<Self>,
-    ) {
-        self.edit_prediction_usage = Some(usage);
-        cx.notify();
-    }
-
     pub fn clear_organizations(&mut self) {
         self.organizations.clear();
         self.current_organization = None;
@@ -1039,36 +1021,6 @@ impl RequestUsage {
             UsageLimit::Limited(limit) => self.amount >= limit,
             UsageLimit::Unlimited => false,
         }
-    }
-
-    #[cfg(feature = "llm-token")]
-    fn from_headers(
-        limit_name: &str,
-        amount_name: &str,
-        headers: &HeaderMap<HeaderValue>,
-    ) -> Result<Self> {
-        let limit = headers
-            .get(limit_name)
-            .with_context(|| format!("missing {limit_name:?} header"))?;
-        let limit = UsageLimit::from_str(limit.to_str()?)?;
-
-        let amount = headers
-            .get(amount_name)
-            .with_context(|| format!("missing {amount_name:?} header"))?;
-        let amount = amount.to_str()?.parse::<i32>()?;
-
-        Ok(Self { limit, amount })
-    }
-}
-
-#[cfg(feature = "llm-token")]
-impl EditPredictionUsage {
-    pub fn from_headers(headers: &HeaderMap<HeaderValue>) -> Result<Self> {
-        Ok(Self(RequestUsage::from_headers(
-            EDIT_PREDICTIONS_USAGE_LIMIT_HEADER_NAME,
-            EDIT_PREDICTIONS_USAGE_AMOUNT_HEADER_NAME,
-            headers,
-        )?))
     }
 }
 

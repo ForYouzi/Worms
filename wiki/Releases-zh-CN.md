@@ -4,7 +4,7 @@
 
 ## 检查构建
 
-提交拉取请求或向 `main` 推送后，**Desktop CI** 会在 Linux x86-64、Apple 芯片和 Windows x86-64 上构建并测试。自动化任务检查 Wiki、打包测试样例、Rust 格式和工作流生成结果。在 Linux 或 macOS 上使用 Python 3.11 或更高版本运行 `script/test-desktop-release`，即可在本地测试发布规则。
+提交拉取请求或向 `main` 推送后，**Desktop CI** 会在 Linux x86-64、Apple 芯片和 Windows x86-64 上构建并测试。自动化任务检查 Wiki、打包测试样例、依赖项和 Rust 格式。在 Linux 或 macOS 上使用 Python 3.11 或更高版本运行 `script/test-desktop-release`，即可在本地测试发布规则。
 
 ## 使用 ww 打开文件
 

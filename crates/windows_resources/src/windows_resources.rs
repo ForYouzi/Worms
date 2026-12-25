@@ -37,13 +37,7 @@ fn product_version() -> String {
     format!("{pkg_version}+{metadata}")
 }
 
-pub enum Target {
-    Zed,
-    Cli,
-    AutoUpdateHelper,
-}
-
-pub fn compile(target: Target) -> Result<(), Box<dyn std::error::Error>> {
+pub fn compile() -> Result<(), Box<dyn std::error::Error>> {
     let channel = std::env::var("RELEASE_CHANNEL").unwrap_or_default();
     let (icon_filename, product_name) = match channel.as_str() {
         "stable" => ("app-icon.ico", "Worms"),
@@ -63,19 +57,6 @@ pub fn compile(target: Target) -> Result<(), Box<dyn std::error::Error>> {
         &format!("../zed/resources/windows/{icon_filename}"),
         icon_filename,
     )?;
-    let extra_resource = match target {
-        Target::Zed | Target::Cli => String::new(),
-        Target::AutoUpdateHelper => {
-            stage(
-                "../windows_resources/resources/manifest.xml",
-                "manifest.xml",
-            )?;
-            format!(
-                "1 24 \"manifest.xml\"\n{}",
-                include_str!("../resources/update_dialog.rc").replace("Zed", product_name)
-            )
-        }
-    };
 
     let pkg_version = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
     let product_version = product_version();
@@ -94,7 +75,6 @@ pub fn compile(target: Target) -> Result<(), Box<dyn std::error::Error>> {
     let rc_content = format!(
         r#"#pragma code_page(65001)
 1 ICON "{icon_filename}"
-{extra_resource}
 
 1 VERSIONINFO
 FILEVERSION {file_version}
