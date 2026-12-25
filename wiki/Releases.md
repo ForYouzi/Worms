@@ -4,7 +4,7 @@
 
 ## Check the build
 
-**Desktop CI** runs on pull requests and pushes to `main`. It builds and tests on Linux x86-64, Apple Silicon and Windows x86-64. The automation job checks the Wiki, package fixtures, dependencies and Rust formatting. Run `script/test-desktop-release` on Linux or macOS with Python 3.11 or newer to test release rules locally.
+**Desktop CI** runs on pull requests and pushes to `main`. It builds and tests on Linux x86-64, Apple Silicon and Windows x86-64. Windows builds and tests in two jobs at the same time. The automation job checks the Wiki, package fixtures, dependencies and Rust formatting. Run `script/test-desktop-release` on Linux or macOS with Python 3.11 or newer to test release rules locally.
 
 ## Open files with ww
 
