@@ -33,20 +33,29 @@ jobs:
       - run: cargo fmt --all -- --check
 
   build:
-    name: Build ${{ matrix.target }}
+    name: ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { target: linux-x86_64, runner: ubuntu-24.04 }
-          - { target: macos-arm64, runner: macos-15 }
-          - { target: windows-x86_64, runner: windows-2025 }
+          - { name: Build linux-x86_64, runner: ubuntu-24.04 }
+          - { name: Build macos-arm64, runner: macos-15 }
+          # The slowest system builds and tests side by side. script/desktop-release requires every job here.
+          - { name: Build windows-x86_64, runner: windows-2025, skip: test }
+          - { name: Test windows-x86_64, runner: windows-2025, skip: build }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
         with:
           persist-credentials: false
+      # Dependencies only, one cache per job. Only main saves, so pull requests cannot evict what they all restore.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ${{ matrix.name }}
+          add-job-id-key: false
+          cache-workspace-crates: false
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - if: runner.os == 'Linux'
         run: script/linux
       - if: runner.os == 'macOS'
@@ -56,12 +65,14 @@ jobs:
       - if: runner.os == 'macOS'
         run: python3 script/test-desktop-release ReleaseTests.test_macos_package
       - name: Build the desktop editor and launcher
+        if: matrix.skip != 'build'
         shell: bash
         run: |
           features=()
           if [[ "$RUNNER_OS" == macOS ]]; then features=(--features gpui_platform/runtime_shaders); fi
           cargo build --locked -p zed -p cli "${features[@]}"
       - name: Test the editor workspace, settings and launcher
+        if: matrix.skip != 'test'
         shell: bash
         run: |
           features=()

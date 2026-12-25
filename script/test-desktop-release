@@ -3,6 +3,7 @@ from pathlib import Path
 import json
 import os
 import plistlib
+import re
 import runpy
 import shutil
 import sys
@@ -89,6 +90,16 @@ class ReleaseTests(unittest.TestCase):
         for field, wrong in [('default-run', 'zed'), ('metadata', {'bundle-stable': {'name': 'Zed'}})]:
             with self.assertRaises(ValueError):
                 release['validate_tag'](TAG, {**package, field: wrong})
+
+    def test_ci_runs_exactly_the_jobs_a_release_requires(self):
+        ci = (ROOT / '.github/workflows/ci.yml').read_text()
+        names = re.findall(r'\{ name: ([^,]+),', ci)
+        self.assertEqual(sorted({'Automation', *names}), sorted(release['JOBS']))
+        self.assertEqual(len(names), len(set(names)))
+        self.assertIn('Test windows-x86_64', names)
+        # Windows splits the work of the other systems; together its jobs must still do all of it.
+        skips = dict(re.findall(r'\{ name: ([^,]+), runner: [^,]+, skip: (\w+) \}', ci))
+        self.assertEqual(skips, {'Build windows-x86_64': 'test', 'Test windows-x86_64': 'build'})
 
     def test_exact_main(self):
         run = dict(id=8, head_sha=SHA, head_branch='main', event='push',
