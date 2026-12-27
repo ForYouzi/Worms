@@ -8108,20 +8108,16 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn headings_outside_documents_use_the_text_size(cx: &mut TestAppContext) {
-        let rendered = render_markdown("# H1\n\n## H2\n\n### H3\n\nBody text", cx);
+    #[test]
+    fn headings_outside_documents_use_the_text_size() {
+        use pulldown_cmark::HeadingLevel::{H1, H2, H3, H4, H5, H6};
 
-        let line_heights = rendered
-            .lines
-            .iter()
-            .map(|line| line.layout.line_height())
-            .collect::<Vec<_>>();
-        assert_eq!(line_heights.len(), 4);
-        assert!(
-            line_heights.iter().all(|height| *height == line_heights[3]),
-            "headings should be no larger than the text, got {line_heights:?}"
-        );
+        for level in [H1, H2, H3, H4, H5, H6] {
+            let mut heading = apply_heading_style(div(), level, None, None);
+            let style = heading.text_style();
+            assert_eq!(style.font_size, Some(rems(1.).into()), "{level:?}");
+            assert_eq!(style.font_weight, Some(FontWeight::BOLD), "{level:?}");
+        }
     }
 
     #[gpui::test]
