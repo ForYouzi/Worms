@@ -461,12 +461,13 @@ impl ComponentPreview {
                         v_flex()
                             .gap_1()
                             .child(
-                                h_flex().gap_1().text_xl().child(div().child(name)).when(
-                                    scope != ComponentScope::None,
-                                    |this| {
+                                h_flex()
+                                    .gap_1()
+                                    .text_ui_lg(cx)
+                                    .child(div().child(name))
+                                    .when(scope != ComponentScope::None, |this| {
                                         this.child(div().opacity(0.5).child(format!("({})", scope)))
-                                    },
-                                ),
+                                    }),
                             )
                             .child(
                                 div()

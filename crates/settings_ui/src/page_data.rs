@@ -10294,6 +10294,52 @@ mod tests {
     }
 
     #[gpui::test]
+    fn text_sizes_are_on_the_page_and_save_to_their_own_keys(cx: &mut gpui::App) {
+        settings::init(cx);
+        let page = appearance_page();
+        let fields = page
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                SettingsPageItem::SettingItem(item) => {
+                    let key = item.field.json_path()?.strip_prefix("text_sizes.")?;
+                    let field = item
+                        .field
+                        .as_any()
+                        .downcast_ref::<SettingField<settings::TextPercent>>()
+                        .expect("text sizes should be percentages");
+                    Some((key, field))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            fields.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
+            [
+                "small",
+                "extra_small",
+                "shortcuts",
+                "tab_paths",
+                "file_headers",
+                "inline_diagnostics",
+                "code_lens",
+            ]
+        );
+
+        for (key, field) in fields {
+            let mut content = settings::SettingsContent::default();
+            assert_eq!((field.pick)(&content), None);
+            (field.write)(&mut content, Some(66.0.into()), cx);
+            assert_eq!((field.pick)(&content), Some(&settings::TextPercent(66.0)));
+            assert_eq!(
+                serde_json::to_value(&content.theme.text_sizes).unwrap(),
+                serde_json::json!({ key: 66.0 })
+            );
+        }
+        assert_eq!("85%".parse(), Ok(settings::TextPercent(85.0)));
+    }
+
+    #[gpui::test]
     fn markdown_preview_font_size_falls_back_to_the_interface_size(cx: &mut gpui::App) {
         settings::init(cx);
         let page = appearance_page();

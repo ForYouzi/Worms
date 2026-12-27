@@ -737,6 +737,15 @@ impl<T: NumberFieldType> RenderOnce for NumberField<T> {
                                                         this.text(cx).parse::<T>()
                                                     {
                                                         let new_value = clamp_value(parsed_value);
+                                                        // Show the value that applies, not
+                                                        // one outside the allowed range.
+                                                        if new_value != parsed_value {
+                                                            this.set_text(
+                                                                format!("{}", new_value),
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        }
                                                         let on_change =
                                                             on_change_state.read(cx).clone();
 

@@ -2248,6 +2248,10 @@ impl MarkdownElement {
 
         let mut heading_style = self.style.heading.clone();
         let mut heading_text_style = heading_style.text_style().clone();
+        // Headings are often the size of the text around them, so they stand out by weight.
+        heading_text_style
+            .font_weight
+            .get_or_insert(FontWeight::BOLD);
         heading.style().refine(&heading_style);
 
         if let Some(level_style) =
@@ -3768,7 +3772,7 @@ fn apply_heading_style(
 ) -> Div {
     // Interface text is never larger than the configured size. Documents such as the
     // preview set their own heading sizes below.
-    heading = heading.text_base().font_weight(FontWeight::BOLD);
+    heading = heading.text_base();
 
     heading = match level {
         pulldown_cmark::HeadingLevel::H1 => heading,
@@ -8114,9 +8118,34 @@ mod tests {
 
         for level in [H1, H2, H3, H4, H5, H6] {
             let mut heading = apply_heading_style(div(), level, None, None);
-            let style = heading.text_style();
-            assert_eq!(style.font_size, Some(rems(1.).into()), "{level:?}");
-            assert_eq!(style.font_weight, Some(FontWeight::BOLD), "{level:?}");
+            assert_eq!(
+                heading.text_style().font_size,
+                Some(rems(1.).into()),
+                "{level:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn headings_outside_documents_are_bold() {
+        for (source, is_bold) in [("# Heading", true), ("Body text", false)] {
+            let text_system = Arc::new(FontRunRecordingTextSystem {
+                text_system: NoopTextSystem,
+                shaped_lines: Mutex::default(),
+                requested_weights: Mutex::default(),
+            });
+            let mut cx = TestAppContext::build_with_text_system(
+                TestDispatcher::new(0),
+                None,
+                text_system.clone(),
+            );
+            render_markdown(source, &mut cx);
+            let weights = text_system
+                .requested_weights
+                .lock()
+                .expect("requested weights lock should not be poisoned")
+                .clone();
+            assert_eq!(weights.contains(&FontWeight::BOLD), is_bold, "{source}");
         }
     }
 
@@ -8660,6 +8689,7 @@ mod tests {
         let text_system = Arc::new(FontRunRecordingTextSystem {
             text_system: NoopTextSystem,
             shaped_lines: Mutex::default(),
+            requested_weights: Mutex::default(),
         });
         let mut cx = TestAppContext::build_with_text_system(
             TestDispatcher::new(0),
@@ -9624,6 +9654,7 @@ mod tests {
     struct FontRunRecordingTextSystem {
         text_system: NoopTextSystem,
         shaped_lines: Mutex<Vec<(String, Vec<usize>)>>,
+        requested_weights: Mutex<Vec<FontWeight>>,
     }
 
     impl PlatformTextSystem for FontRunRecordingTextSystem {
@@ -9636,6 +9667,10 @@ mod tests {
         }
 
         fn font_id(&self, descriptor: &Font) -> anyhow::Result<FontId> {
+            self.requested_weights
+                .lock()
+                .expect("requested weights lock should not be poisoned")
+                .push(descriptor.weight);
             self.text_system.font_id(descriptor)
         }
 

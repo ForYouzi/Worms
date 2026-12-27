@@ -6205,6 +6205,82 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn about_controls_work_from_the_keyboard(cx: &mut TestAppContext) {
+        let app_state = init_test(cx);
+        cx.update(|cx| {
+            init(cx);
+            release_channel::init_test(Version::new(1, 2, 3), ReleaseChannel::Stable, cx);
+        });
+        let project = Project::test(app_state.fs.clone(), [], cx).await;
+        let workspace = cx.add_window(|window, cx| MultiWorkspace::test_new(project, window, cx));
+        // The bundled licenses exist only in release packages, so record the request instead.
+        let opened_licenses_in = Rc::new(RefCell::new(None));
+        cx.update(|cx| {
+            let opened_licenses_in = opened_licenses_in.clone();
+            cx.on_action(move |_: &zed_actions::OpenLicenses, cx| {
+                opened_licenses_in.replace(Some(cx.active_window()));
+            });
+        });
+        let open_about = |cx: &mut TestAppContext| {
+            cx.update(|cx| cx.dispatch_action(&zed_actions::About));
+            cx.run_until_parked();
+            let windows = cx.windows();
+            assert_eq!(windows.len(), 2, "only one About window should open");
+            windows
+                .into_iter()
+                .find(|window| *window != workspace.into())
+                .expect("About window")
+        };
+        let about = open_about(cx);
+        assert_eq!(open_about(cx), about, "opening About again should reuse it");
+
+        let mut view = gpui::VisualTestContext::from_window(about, cx);
+        // From Close, the order wraps to the four folders and then the links.
+        for _ in 0..4 {
+            view.dispatch_action(menu::SelectNext);
+        }
+        for url in [
+            "https://github.com/ForYouzi/Worms/wiki",
+            "https://github.com/ForYouzi/Worms/releases/tag/v1.2.3",
+            "https://github.com/ForYouzi/Worms/issues",
+            "https://github.com/ForYouzi/Worms",
+        ] {
+            view.dispatch_action(menu::SelectNext);
+            view.dispatch_action(menu::Confirm);
+            assert_eq!(view.opened_url().as_deref(), Some(url));
+        }
+
+        let small = view.update(|window, _| window.bounds().size);
+        view.update(|_, cx| {
+            cx.update_global::<SettingsStore, _>(|store, cx| {
+                store.update_user_settings(cx, |settings| {
+                    settings.theme.ui_font_size = Some(16.0.into());
+                });
+            });
+        });
+        view.run_until_parked();
+        let large = view.update(|window, _| window.bounds().size);
+        assert!(
+            large.width > small.width && large.height > small.height,
+            "About should grow with the interface font, got {small:?} then {large:?}"
+        );
+
+        view.dispatch_action(menu::SelectNext);
+        view.dispatch_action(menu::Confirm);
+        cx.run_until_parked();
+        assert!(
+            !cx.windows().contains(&about),
+            "Licenses should close About"
+        );
+        assert_eq!(cx.windows().len(), 1);
+        assert_eq!(
+            opened_licenses_in.take(),
+            Some(Some(workspace.into())),
+            "the editor window should be active when the licenses open"
+        );
+    }
+
+    #[gpui::test]
     async fn test_bundled_files_editor(cx: &mut TestAppContext) {
         let app_state = init_test(cx);
         cx.update(init);

@@ -54,6 +54,8 @@ Worms 不附带字体。编辑器优先使用已安装的 Rec Mono St.Helens，�
 | `inline_diagnostics` | 行尾的诊断信息 | 100 | `buffer_font_size` |
 | `code_lens` | 代码行上方的 Code Lens | 90 | `buffer_font_size` |
 
+在编辑器内部，小号文字和快捷键按 `buffer_font_size` 的百分比计算，以便与周围文字保持一致。
+
 例如，下面的设置让小号文字和快捷键使用完整字号：
 
 ```json

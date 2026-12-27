@@ -40,7 +40,7 @@ impl RenderOnce for ComponentExample {
                     .when_some(self.description, |this, description| {
                         this.child(
                             div()
-                                .text_size(rems(0.875))
+                                .text_size(rems(1.0))
                                 .text_color(cx.theme().colors().text_muted)
                                 .child(description),
                         )
@@ -101,7 +101,6 @@ impl RenderOnce for ComponentExampleGroup {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         div()
             .flex_col()
-            .text_sm()
             .text_color(cx.theme().colors().text_muted)
             .map(|this| {
                 if let Some(width) = self.width {
@@ -121,7 +120,7 @@ impl RenderOnce for ComponentExampleGroup {
                         .child(
                             div()
                                 .flex_none()
-                                .text_size(px(10.))
+                                .text_size(rems(0.77))
                                 .child(title.to_uppercase()),
                         )
                         .child(

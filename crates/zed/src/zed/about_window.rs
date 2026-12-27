@@ -1,22 +1,25 @@
 use std::{
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
     time::Duration,
 };
 
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, FocusHandle, Focusable, FontWeight, Image,
-    ImageFormat, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Task, TitlebarOptions, Window,
-    WindowBounds, WindowKind, WindowOptions, div, img, point, px, size,
+    ImageFormat, InteractiveElement as _, IntoElement, ParentElement as _, PlatformDisplay, Render,
+    ScrollHandle, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Task, TitlebarOptions, Window, WindowBounds, WindowKind, WindowOptions, div, img, point, px,
+    size,
 };
 use release_channel::{AppCommitSha, AppVersion, ReleaseChannel};
-use settings::Settings as _;
+use settings::{Settings as _, SettingsStore};
 use theme_settings::ThemeSettings;
 use ui::{
     Chip, Divider, Navigable, NavigableEntry, TintColor, Tooltip, WithScrollbar as _, prelude::*,
 };
 use util::{ResultExt as _, paths::PathExt as _};
+use workspace::MultiWorkspace;
 
 const REPOSITORY_URL: &str = "https://github.com/ForYouzi/Worms";
 const COPIED_FEEDBACK: Duration = Duration::from_secs(2);
@@ -47,16 +50,7 @@ pub fn open(cx: &mut App) {
     cx.set_global(PendingAboutWindow);
 
     let display = cx.active_display();
-    // Grow with the interface font so the layout keeps its proportions, up to the display.
-    let scale = f32::from(ThemeSettings::get_global(cx).ui_font_size(cx)) / 13.;
-    let limit = display
-        .as_ref()
-        .map(|display| display.visible_bounds().size)
-        .unwrap_or(size(px(1024.), px(768.)));
-    let window_size = size(
-        px(580. * scale).min(limit.width * 0.9),
-        px(396. * scale).min(limit.height * 0.9),
-    );
+    let window_size = window_size(display.as_ref(), cx);
     let display_id = display.map(|display| display.id());
 
     let options = WindowOptions {
@@ -78,7 +72,7 @@ pub fn open(cx: &mut App) {
         let os_version = os_version.await;
         let result = cx
             .open_window(options, move |window, cx| {
-                let about = cx.new(|cx| AboutWindow::new(os_version, cx));
+                let about = cx.new(|cx| AboutWindow::new(os_version, window, cx));
                 let focus_handle = about.focus_handle(cx);
                 window.activate_window();
                 focus_handle.focus(window, cx);
@@ -91,6 +85,18 @@ pub fn open(cx: &mut App) {
         result.map(|_| ())
     })
     .detach_and_log_err(cx);
+}
+
+/// Grows with the interface font so the layout keeps its proportions, up to the display.
+fn window_size(display: Option<&Rc<dyn PlatformDisplay>>, cx: &App) -> Size<Pixels> {
+    let scale = f32::from(ThemeSettings::get_global(cx).ui_font_size(cx)) / 13.;
+    let limit = display
+        .map(|display| display.visible_bounds().size)
+        .unwrap_or(size(px(1024.), px(768.)));
+    size(
+        px(580. * scale).min(limit.width * 0.9),
+        px(396. * scale).min(limit.height * 0.9),
+    )
 }
 
 fn icon(release_channel: ReleaseChannel) -> Arc<Image> {
@@ -139,10 +145,11 @@ struct AboutWindow {
     controls: Vec<(Control, NavigableEntry)>,
     scroll_handle: ScrollHandle,
     copied: Option<Task<()>>,
+    _settings_changed: Subscription,
 }
 
 impl AboutWindow {
-    fn new(os_version: String, cx: &mut Context<Self>) -> Self {
+    fn new(os_version: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let release_channel = ReleaseChannel::global(cx);
         let full_version = AppVersion::global(cx);
         let commit = AppCommitSha::try_global(cx)
@@ -189,6 +196,16 @@ impl AboutWindow {
             _ => format!("{REPOSITORY_URL}/releases"),
         };
 
+        let mut font_size = ThemeSettings::get_global(cx).ui_font_size(cx);
+        let settings_changed =
+            cx.observe_global_in::<SettingsStore>(window, move |_, window, cx| {
+                let new_font_size = ThemeSettings::get_global(cx).ui_font_size(cx);
+                if new_font_size != font_size {
+                    font_size = new_font_size;
+                    window.resize(window_size(window.display(cx).as_ref(), cx));
+                }
+            });
+
         let scroll_handle = ScrollHandle::new();
         let controls = (0..locations.len())
             .map(Control::Reveal)
@@ -218,6 +235,7 @@ impl AboutWindow {
             controls,
             scroll_handle,
             copied: None,
+            _settings_changed: settings_changed,
         }
     }
 
@@ -242,9 +260,21 @@ impl AboutWindow {
             Control::ReportIssue => cx.open_url(&format!("{REPOSITORY_URL}/issues")),
             Control::Repository => cx.open_url(REPOSITORY_URL),
             Control::Licenses => {
-                // The licenses open in an editor window, which this one would cover.
+                // The licenses open in an editor window, which this one would cover. Wait until
+                // this window is gone, because the action goes to the active window.
                 window.remove_window();
-                cx.dispatch_action(&zed_actions::OpenLicenses);
+                let editor_window = cx
+                    .windows()
+                    .into_iter()
+                    .find_map(|window| window.downcast::<MultiWorkspace>());
+                cx.defer(move |cx| {
+                    if let Some(editor_window) = editor_window {
+                        editor_window
+                            .update(cx, |_, window, _| window.activate_window())
+                            .log_err();
+                    }
+                    cx.dispatch_action(&zed_actions::OpenLicenses);
+                });
             }
             Control::CopyDetails => {
                 cx.write_to_clipboard(ClipboardItem::new_string(self.details.clone()));

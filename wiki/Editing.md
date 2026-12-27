@@ -54,6 +54,8 @@ Some text can be smaller. Open **Settings → Appearance → Text Sizes** to set
 | `inline_diagnostics` | Diagnostics at the end of a line | 100 | `buffer_font_size` |
 | `code_lens` | Code lenses above a line | 90 | `buffer_font_size` |
 
+Inside an editor, small text and shortcuts are percentages of `buffer_font_size`, so they match the text around them.
+
 For example, this makes small text and shortcuts full size:
 
 ```json
