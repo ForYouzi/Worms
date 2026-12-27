@@ -40,7 +40,7 @@ Usage metrics and crash reports are off by default. Worms does not poll Zed for 
 
 ## Text sizes
 
-Interface text uses `ui_font_size`. Editor text uses `buffer_font_size`. Interface text is never larger than these sizes, so titles are bolder instead. Headings in the Markdown preview keep larger sizes.
+Interface text uses `ui_font_size`. Editor text uses `buffer_font_size`. Interface text is never larger than these sizes, so titles are bolder instead. Headings in the Markdown preview are never larger than its own font size.
 
 Some text can be smaller. Open **Settings → Appearance → Text Sizes** to set each kind as a percentage, from 50 to 100:
 

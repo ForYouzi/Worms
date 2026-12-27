@@ -315,15 +315,15 @@ impl MarkdownStyle {
             heading_level_styles: matches!(font, MarkdownFont::Agent).then_some(
                 HeadingLevelStyles {
                     h1: Some(TextStyleRefinement {
-                        font_size: Some(rems(1.15).into()),
+                        font_size: Some(rems(1.).into()),
                         ..Default::default()
                     }),
                     h2: Some(TextStyleRefinement {
-                        font_size: Some(rems(1.1).into()),
+                        font_size: Some(rems(1.).into()),
                         ..Default::default()
                     }),
                     h3: Some(TextStyleRefinement {
-                        font_size: Some(rems(1.05).into()),
+                        font_size: Some(rems(1.).into()),
                         ..Default::default()
                     }),
                     h4: Some(TextStyleRefinement {
@@ -400,10 +400,12 @@ impl MarkdownStyle {
             line_height: Some(relative(1.25)),
             ..Default::default()
         };
+        // No heading is larger than the configured size. Weight, spacing and the dividers under
+        // the first two levels set them apart.
         self.heading_level_styles = Some(HeadingLevelStyles {
-            h1: Some(heading_text_style(rems(1.75))),
-            h2: Some(heading_text_style(rems(1.4))),
-            h3: Some(heading_text_style(rems(1.2))),
+            h1: Some(heading_text_style(rems(1.0))),
+            h2: Some(heading_text_style(rems(1.0))),
+            h3: Some(heading_text_style(rems(1.0))),
             h4: Some(heading_text_style(rems(1.0))),
             h5: Some(heading_text_style(rems(0.875))),
             h6: Some(TextStyleRefinement {
@@ -3770,8 +3772,7 @@ fn apply_heading_style(
     custom_styles: Option<&HeadingLevelStyles>,
     border_color: Option<Hsla>,
 ) -> Div {
-    // Interface text is never larger than the configured size. Documents such as the
-    // preview set their own heading sizes below.
+    // Text is never larger than the configured size. Callers can make headings smaller below.
     heading = heading.text_base();
 
     heading = match level {
@@ -8150,22 +8151,30 @@ mod tests {
     }
 
     #[gpui::test]
-    fn preview_heading_sizes_are_distinct(cx: &mut TestAppContext) {
+    fn heading_levels_are_no_larger_than_the_text(cx: &mut TestAppContext) {
         ensure_theme_initialized(cx);
 
         let (_, cx) = cx.add_window_view(|_, _| TestWindow);
         cx.update(|window, cx| {
-            let style = MarkdownStyle::themed(MarkdownFont::Preview, window, cx);
-            let levels = style
-                .heading_level_styles
-                .expect("the preview should style each heading level");
-            let sizes = [levels.h1, levels.h2, levels.h3, levels.h4].map(|level| {
-                level
-                    .and_then(|level| level.font_size)
-                    .expect("heading size")
-                    .to_pixels(window.rem_size())
-            });
-            assert!(sizes.is_sorted_by(|a, b| a > b), "got {sizes:?}");
+            for font in [MarkdownFont::Preview, MarkdownFont::Agent] {
+                let levels = MarkdownStyle::themed(font, window, cx)
+                    .heading_level_styles
+                    .expect("each heading level should have a style");
+                let sizes = [
+                    levels.h1, levels.h2, levels.h3, levels.h4, levels.h5, levels.h6,
+                ]
+                .map(|level| {
+                    level
+                        .and_then(|level| level.font_size)
+                        .expect("heading size")
+                        .to_pixels(window.rem_size())
+                });
+                assert!(
+                    sizes.iter().all(|size| *size <= window.rem_size()),
+                    "got {sizes:?} for {} text",
+                    window.rem_size()
+                );
+            }
         });
     }
 

@@ -40,7 +40,7 @@ Worms 不附带字体。编辑器优先使用已安装的 Rec Mono St.Helens，�
 
 ## 文字大小
 
-界面文字使用 `ui_font_size`，编辑器文字使用 `buffer_font_size`。界面文字不会大于这两个字号，标题改用更粗的字重来区分。Markdown 预览中的标题仍使用较大的字号。
+界面文字使用 `ui_font_size`，编辑器文字使用 `buffer_font_size`。界面文字不会大于这两个字号，标题改用更粗的字重来区分。Markdown 预览中的标题也不会大于预览自身的字号。
 
 部分文字可以更小。打开 **Settings → Appearance → Text Sizes**，可按百分比分别设置，范围为 50 到 100：
 
