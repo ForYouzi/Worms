@@ -464,6 +464,7 @@ impl ComponentPreview {
                                 h_flex()
                                     .gap_1()
                                     .text_ui_lg(cx)
+                                    .font_weight(ui::title_weight(cx))
                                     .child(div().child(name))
                                     .when(scope != ComponentScope::None, |this| {
                                         this.child(div().opacity(0.5).child(format!("({})", scope)))

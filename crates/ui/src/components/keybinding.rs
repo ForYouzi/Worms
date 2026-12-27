@@ -951,4 +951,44 @@ mod tests {
             "Shift-PageUp".to_string()
         );
     }
+
+    #[gpui::test]
+    fn shortcuts_follow_their_text_size_at_once(cx: &mut gpui::TestAppContext) {
+        use gpui::UpdateGlobal as _;
+
+        struct ShortcutView;
+
+        impl Render for ShortcutView {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                theme_settings::setup_ui_font(window, cx);
+                let keystroke = KeybindingKeystroke::from_keystroke(Keystroke::parse("a").unwrap());
+                // A row of its own height, not stretched to the window.
+                h_flex().child(KeyBinding::from_keystrokes([keystroke].into(), false))
+            }
+        }
+
+        cx.update(|cx| {
+            settings::init(cx);
+            theme_settings::init(theme::LoadThemes::JustBase, cx);
+        });
+        let (_, cx) = cx.add_window_view(|_, _| ShortcutView);
+        let mut height_at = |percent: u32| {
+            cx.update(|window, cx| {
+                settings::SettingsStore::update_global(cx, |store, cx| {
+                    let text_sizes = format!(r#""text_sizes": {{ "shortcuts": {percent} }}"#);
+                    store
+                        .set_user_settings(
+                            &format!(r#"{{ "ui_font_size": 20, {text_sizes} }}"#),
+                            cx,
+                        )
+                        .expect("settings should parse");
+                });
+                window.refresh();
+            });
+            cx.run_until_parked();
+            cx.debug_bounds("KEY_BINDING-a").unwrap().size.height
+        };
+        // The padding around the text does not change.
+        assert_eq!(height_at(100) - height_at(50), px(10.));
+    }
 }

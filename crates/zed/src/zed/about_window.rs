@@ -8,18 +8,17 @@ use std::{
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, FocusHandle, Focusable, FontWeight, Image,
     ImageFormat, InteractiveElement as _, IntoElement, ParentElement as _, PlatformDisplay, Render,
-    ScrollHandle, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Task, TitlebarOptions, Window, WindowBounds, WindowKind, WindowOptions, div, img, point, px,
-    size,
+    ScrollHandle, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Task,
+    TitlebarOptions, Window, WindowBounds, WindowKind, WindowOptions, div, img, point, px, size,
 };
 use release_channel::{AppCommitSha, AppVersion, ReleaseChannel};
-use settings::{Settings as _, SettingsStore};
+use settings::Settings as _;
 use theme_settings::ThemeSettings;
 use ui::{
     Chip, Divider, Navigable, NavigableEntry, TintColor, Tooltip, WithScrollbar as _, prelude::*,
 };
 use util::{ResultExt as _, paths::PathExt as _};
-use workspace::MultiWorkspace;
+use workspace::{MultiWorkspace, with_active_or_new_workspace};
 
 const REPOSITORY_URL: &str = "https://github.com/ForYouzi/Worms";
 const COPIED_FEEDBACK: Duration = Duration::from_secs(2);
@@ -72,7 +71,7 @@ pub fn open(cx: &mut App) {
         let os_version = os_version.await;
         let result = cx
             .open_window(options, move |window, cx| {
-                let about = cx.new(|cx| AboutWindow::new(os_version, window, cx));
+                let about = cx.new(|cx| AboutWindow::new(os_version, cx));
                 let focus_handle = about.focus_handle(cx);
                 window.activate_window();
                 focus_handle.focus(window, cx);
@@ -145,11 +144,12 @@ struct AboutWindow {
     controls: Vec<(Control, NavigableEntry)>,
     scroll_handle: ScrollHandle,
     copied: Option<Task<()>>,
-    _settings_changed: Subscription,
+    /// The interface font size this window was last sized for.
+    font_size: Pixels,
 }
 
 impl AboutWindow {
-    fn new(os_version: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(os_version: String, cx: &mut Context<Self>) -> Self {
         let release_channel = ReleaseChannel::global(cx);
         let full_version = AppVersion::global(cx);
         let commit = AppCommitSha::try_global(cx)
@@ -196,16 +196,6 @@ impl AboutWindow {
             _ => format!("{REPOSITORY_URL}/releases"),
         };
 
-        let mut font_size = ThemeSettings::get_global(cx).ui_font_size(cx);
-        let settings_changed =
-            cx.observe_global_in::<SettingsStore>(window, move |_, window, cx| {
-                let new_font_size = ThemeSettings::get_global(cx).ui_font_size(cx);
-                if new_font_size != font_size {
-                    font_size = new_font_size;
-                    window.resize(window_size(window.display(cx).as_ref(), cx));
-                }
-            });
-
         let scroll_handle = ScrollHandle::new();
         let controls = (0..locations.len())
             .map(Control::Reveal)
@@ -235,7 +225,7 @@ impl AboutWindow {
             controls,
             scroll_handle,
             copied: None,
-            _settings_changed: settings_changed,
+            font_size: ThemeSettings::get_global(cx).ui_font_size(cx),
         }
     }
 
@@ -260,20 +250,28 @@ impl AboutWindow {
             Control::ReportIssue => cx.open_url(&format!("{REPOSITORY_URL}/issues")),
             Control::Repository => cx.open_url(REPOSITORY_URL),
             Control::Licenses => {
-                // The licenses open in an editor window, which this one would cover. Wait until
-                // this window is gone, because the action goes to the active window.
-                window.remove_window();
+                // The licenses open in an editor window, which this one would cover. Name that
+                // window, because the system may still report this one as active.
                 let editor_window = cx
                     .windows()
                     .into_iter()
                     .find_map(|window| window.downcast::<MultiWorkspace>());
-                cx.defer(move |cx| {
-                    if let Some(editor_window) = editor_window {
+                window.remove_window();
+                cx.defer(move |cx| match editor_window {
+                    Some(editor_window) => {
                         editor_window
-                            .update(cx, |_, window, _| window.activate_window())
+                            .update(cx, |multi_workspace, window, cx| {
+                                window.activate_window();
+                                multi_workspace
+                                    .workspace()
+                                    .clone()
+                                    .update(cx, |workspace, cx| {
+                                        super::open_licenses(workspace, window, cx)
+                                    });
+                            })
                             .log_err();
                     }
-                    cx.dispatch_action(&zed_actions::OpenLicenses);
+                    None => with_active_or_new_workspace(cx, super::open_licenses),
                 });
             }
             Control::CopyDetails => {
@@ -462,6 +460,13 @@ fn display_path(path: &Path) -> String {
 impl Render for AboutWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ui_font = theme_settings::setup_ui_font(window, cx);
+        let font_size = ThemeSettings::get_global(cx).ui_font_size(cx);
+        if self.font_size != font_size {
+            self.font_size = font_size;
+            cx.defer_in(window, |_, window, cx| {
+                window.resize(window_size(window.display(cx).as_ref(), cx));
+            });
+        }
 
         let locations = self
             .locations

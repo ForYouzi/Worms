@@ -224,16 +224,7 @@ pub fn init(cx: &mut App) {
     }
 
     cx.on_action(|_: &zed_actions::OpenLicenses, cx| {
-        with_active_or_new_workspace(cx, |workspace, window, cx| {
-            open_bundled_file(
-                workspace,
-                asset_str::<Assets>("licenses.md"),
-                "Open Source License Attribution",
-                "Markdown",
-                window,
-                cx,
-            );
-        });
+        with_active_or_new_workspace(cx, open_licenses);
     })
     .on_action(|&zed_actions::OpenKeymapFile, cx| {
         with_active_or_new_workspace(cx, |_, window, cx| {
@@ -2213,6 +2204,22 @@ fn open_local_file(
         });
         None
     }
+}
+
+fn open_licenses(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
+    // Release packages generate the attribution, so local builds do not have it.
+    let text = match gpui::AssetSource::load(&Assets, "licenses.md") {
+        Ok(Some(_)) => asset_str::<Assets>("licenses.md"),
+        Ok(None) | Err(_) => "Release packages include the licenses of all dependencies.".into(),
+    };
+    open_bundled_file(
+        workspace,
+        text,
+        "Open Source License Attribution",
+        "Markdown",
+        window,
+        cx,
+    );
 }
 
 fn open_bundled_file(
@@ -6213,14 +6220,6 @@ mod tests {
         });
         let project = Project::test(app_state.fs.clone(), [], cx).await;
         let workspace = cx.add_window(|window, cx| MultiWorkspace::test_new(project, window, cx));
-        // The bundled licenses exist only in release packages, so record the request instead.
-        let opened_licenses_in = Rc::new(RefCell::new(None));
-        cx.update(|cx| {
-            let opened_licenses_in = opened_licenses_in.clone();
-            cx.on_action(move |_: &zed_actions::OpenLicenses, cx| {
-                opened_licenses_in.replace(Some(cx.active_window()));
-            });
-        });
         let open_about = |cx: &mut TestAppContext| {
             cx.update(|cx| cx.dispatch_action(&zed_actions::About));
             cx.run_until_parked();
@@ -6251,18 +6250,26 @@ mod tests {
         }
 
         let small = view.update(|window, _| window.bounds().size);
-        view.update(|_, cx| {
+        view.update(|window, cx| {
             cx.update_global::<SettingsStore, _>(|store, cx| {
                 store.update_user_settings(cx, |settings| {
                     settings.theme.ui_font_size = Some(16.0.into());
                 });
             });
+            // Watching the settings file refreshes every window in the app.
+            window.refresh();
         });
         view.run_until_parked();
         let large = view.update(|window, _| window.bounds().size);
         assert!(
             large.width > small.width && large.height > small.height,
             "About should grow with the interface font, got {small:?} then {large:?}"
+        );
+        view.update(|_, cx| theme_settings::adjust_ui_font_size(cx, |size| size + px(2.0)));
+        view.run_until_parked();
+        assert!(
+            view.update(|window, _| window.bounds().size.width) > large.width,
+            "About should also grow with temporary zoom"
         );
 
         view.dispatch_action(menu::SelectNext);
@@ -6273,11 +6280,15 @@ mod tests {
             "Licenses should close About"
         );
         assert_eq!(cx.windows().len(), 1);
-        assert_eq!(
-            opened_licenses_in.take(),
-            Some(Some(workspace.into())),
-            "the editor window should be active when the licenses open"
-        );
+        let title = workspace
+            .update(cx, |multi_workspace, _, cx| {
+                let workspace = multi_workspace.workspace().read(cx);
+                workspace
+                    .active_item(cx)
+                    .map(|item| item.tab_content_text(0, cx))
+            })
+            .unwrap();
+        assert_eq!(title.as_deref(), Some("Open Source License Attribution"));
     }
 
     #[gpui::test]
