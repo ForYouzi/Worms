@@ -59,6 +59,10 @@ impl ThemeSettingsProvider for ThemeSettingsProviderImpl {
         ThemeSettings::get_global(cx).buffer_font_size(cx)
     }
 
+    fn text_scale(&self, category: theme::TextCategory, cx: &App) -> f32 {
+        ThemeSettings::get_global(cx).text_sizes.scale(category)
+    }
+
     fn ui_density(&self, cx: &App) -> UiDensity {
         ThemeSettings::get_global(cx).ui_density
     }

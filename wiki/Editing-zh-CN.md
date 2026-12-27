@@ -38,6 +38,30 @@ Worms 不附带字体。编辑器优先使用已安装的 Rec Mono St.Helens，�
 
 默认关闭使用情况统计和崩溃报告。Worms 不会向 Zed 轮询应用更新。请在[桌面版发布](https://github.com/ForYouzi/Worms/wiki/Releases-zh-CN)中查看新版本。
 
+## 文字大小
+
+界面文字使用 `ui_font_size`，编辑器文字使用 `buffer_font_size`。界面文字不会大于这两个字号，标题改用更粗的字重来区分。Markdown 预览中的标题仍使用较大的字号。
+
+部分文字可以更小。打开 **Settings → Appearance → Text Sizes**，可按百分比分别设置，范围为 50 到 100：
+
+| `text_sizes` 中的键 | 文字 | 默认值 | 相对于 |
+| --- | --- | --- | --- |
+| `small` | 说明、日期和状态 | 92 | `ui_font_size` |
+| `extra_small` | 徽标和计数 | 77 | `ui_font_size` |
+| `shortcuts` | 命令和按钮旁的快捷键 | 92 | `ui_font_size` |
+| `tab_paths` | 标签页标题旁的路径 | 100 | `ui_font_size` |
+| `file_headers` | 差异视图等多文件编辑器中的文件名、路径和面包屑 | 100 | `buffer_font_size` |
+| `inline_diagnostics` | 行尾的诊断信息 | 100 | `buffer_font_size` |
+| `code_lens` | 代码行上方的 Code Lens | 90 | `buffer_font_size` |
+
+例如，下面的设置让小号文字和快捷键使用完整字号：
+
+```json
+{ "text_sizes": { "small": 100, "shortcuts": 100 } }
+```
+
+提交信息编辑器使用 `buffer_font_size`，除非设置了 `git_commit_buffer_font_size`。Markdown 预览使用 `ui_font_size`，除非设置了 `markdown_preview.font_size`。
+
 ## 自定义 Vim
 
 默认启用 Vim 模式。设置 `"vim_mode": false` 即可关闭。在普通模式、可视模式以及项目面板等面板中，`;` 与 `:` 一样会进入命令模式。带计数时，例如 `3;`，会预先填入行范围；在可视模式下会预先填入选区。在操作符之后，例如 `d;`，`;` 仍然重复上一次查找，`,` 则反向重复。
@@ -61,4 +85,6 @@ Worms 不附带字体。编辑器优先使用已安装的 Rec Mono St.Helens，�
 
 ## 分享故障排查信息
 
-运行 `worms: about` 或选择 **About Worms**。窗口显示版本号、提交 SHA、发布渠道、操作系统名称和版本、CPU 架构，以及配置文件夹、日志文件、数据文件夹和扩展文件夹的路径。**Copy Details** 会把窗口中的文字复制到剪贴板，不会复制文件内容。分享前请检查路径中是否含有私人信息。
+运行 `worms: about` 或选择 **About Worms**。窗口显示版本号、提交 SHA 的缩写、操作系统名称和版本、CPU 架构，以及配置文件夹、日志文件、数据文件夹和扩展文件夹的路径。预览版本还会显示发布渠道。将鼠标悬停在提交或路径上可查看完整内容，点击文件夹按钮可在文件管理器中显示该路径。窗口中的链接可打开文档、发布说明、问题列表和许可证。
+
+**Copy Details** 会把完整的版本号、提交、渠道、系统信息和路径复制到剪贴板，不会复制文件内容。分享前请检查路径中是否含有私人信息。

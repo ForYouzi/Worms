@@ -2011,14 +2011,11 @@ impl PickerDelegate for BranchListDelegate {
                         let button_label = format!("Create New From: {default_branch}");
 
                         Button::new("branch-from-default", button_label)
-                            .key_binding(
-                                KeyBinding::for_action_in(
-                                    &menu::SecondaryConfirm,
-                                    &focus_handle,
-                                    cx,
-                                )
-                                .map(|kb| kb.size(rems_from_px(12_f32))),
-                            )
+                            .key_binding(KeyBinding::for_action_in(
+                                &menu::SecondaryConfirm,
+                                &focus_handle,
+                                cx,
+                            ))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.delegate.confirm(true, window, cx);
                             }))
@@ -2038,14 +2035,11 @@ impl PickerDelegate for BranchListDelegate {
                         |this| {
                             this.child(
                                 Button::new("delete-branch", delete_label)
-                                    .key_binding(
-                                        KeyBinding::for_action_in(
-                                            &branch_picker::DeleteBranch,
-                                            &focus_handle,
-                                            cx,
-                                        )
-                                        .map(|kb| kb.size(rems_from_px(12_f32))),
-                                    )
+                                    .key_binding(KeyBinding::for_action_in(
+                                        &branch_picker::DeleteBranch,
+                                        &focus_handle,
+                                        cx,
+                                    ))
                                     .on_click(|_, window, cx| {
                                         window.dispatch_action(
                                             branch_picker::DeleteBranch.boxed_clone(),
@@ -2057,10 +2051,11 @@ impl PickerDelegate for BranchListDelegate {
                     )
                     .child(
                         Button::new("switch_branch", "Switch")
-                            .key_binding(
-                                KeyBinding::for_action_in(&menu::Confirm, &focus_handle, cx)
-                                    .map(|kb| kb.size(rems_from_px(12_f32))),
-                            )
+                            .key_binding(KeyBinding::for_action_in(
+                                &menu::Confirm,
+                                &focus_handle,
+                                cx,
+                            ))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.delegate.confirm(false, window, cx);
                             })),
@@ -2072,14 +2067,11 @@ impl PickerDelegate for BranchListDelegate {
                         .map(|this| match branch_from_default_button {
                             Some(button) => this.child(button).child(
                                 Button::new("create", "Create")
-                                    .key_binding(
-                                        KeyBinding::for_action_in(
-                                            &menu::Confirm,
-                                            &focus_handle,
-                                            cx,
-                                        )
-                                        .map(|kb| kb.size(rems_from_px(12_f32))),
-                                    )
+                                    .key_binding(KeyBinding::for_action_in(
+                                        &menu::Confirm,
+                                        &focus_handle,
+                                        cx,
+                                    ))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.delegate.confirm(false, window, cx);
                                     })),
@@ -2095,14 +2087,11 @@ impl PickerDelegate for BranchListDelegate {
                         let button_label = format!("Create New From: {default_branch}");
 
                         Button::new("branch-from-default", button_label)
-                            .key_binding(
-                                KeyBinding::for_action_in(
-                                    &menu::SecondaryConfirm,
-                                    &focus_handle,
-                                    cx,
-                                )
-                                .map(|kb| kb.size(rems_from_px(12_f32))),
-                            )
+                            .key_binding(KeyBinding::for_action_in(
+                                &menu::SecondaryConfirm,
+                                &focus_handle,
+                                cx,
+                            ))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.delegate.confirm(true, window, cx);
                             }))
@@ -2117,10 +2106,11 @@ impl PickerDelegate for BranchListDelegate {
                         })
                         .child(
                             Button::new("create-new-branch", "Create")
-                                .key_binding(
-                                    KeyBinding::for_action_in(&menu::Confirm, &focus_handle, cx)
-                                        .map(|kb| kb.size(rems_from_px(12_f32))),
-                                )
+                                .key_binding(KeyBinding::for_action_in(
+                                    &menu::Confirm,
+                                    &focus_handle,
+                                    cx,
+                                ))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.delegate.confirm(false, window, cx);
                                 })),
@@ -2133,10 +2123,11 @@ impl PickerDelegate for BranchListDelegate {
                     .justify_end()
                     .child(
                         Button::new("confirm-create-remote", "Confirm")
-                            .key_binding(
-                                KeyBinding::for_action_in(&menu::Confirm, &focus_handle, cx)
-                                    .map(|kb| kb.size(rems_from_px(12_f32))),
-                            )
+                            .key_binding(KeyBinding::for_action_in(
+                                &menu::Confirm,
+                                &focus_handle,
+                                cx,
+                            ))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.delegate.confirm(false, window, cx);
                             }))

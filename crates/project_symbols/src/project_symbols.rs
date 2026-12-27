@@ -14,7 +14,7 @@ use theme_settings::ThemeSettings;
 use util::ResultExt;
 use workspace::{
     Workspace,
-    ui::{LabelLike, ListItem, ListItemSpacing, prelude::*},
+    ui::{ListItem, ListItemSpacing, prelude::*},
 };
 
 pub fn init(cx: &mut App) {
@@ -316,7 +316,7 @@ impl PickerDelegate for ProjectSymbolsDelegate {
                 .child(
                     v_flex()
                         .child(
-                            LabelLike::new().child(
+                            div().text_buffer(cx).child(
                                 StyledText::new(&label)
                                     .with_default_highlights(&text_style, highlights),
                             ),

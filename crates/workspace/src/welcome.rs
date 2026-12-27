@@ -116,10 +116,11 @@ impl RenderOnce for SectionButton {
                             )
                             .child(Label::new(self.label).truncate()),
                     )
-                    .child(
-                        KeyBinding::for_action_in(action_ref, &self.focus_handle, cx)
-                            .size(rems_from_px(12_f32)),
-                    ),
+                    .child(KeyBinding::for_action_in(
+                        action_ref,
+                        &self.focus_handle,
+                        cx,
+                    )),
             )
             .on_click(move |_, window, cx| {
                 self.focus_handle.dispatch_action(&*self.action, window, cx)

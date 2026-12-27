@@ -2791,7 +2791,7 @@ impl Editor {
                 // Display mode: show the comment text
                 div()
                     .flex_1()
-                    .text_sm()
+                    .text_base()
                     .text_color(colors.text)
                     .child(comment.comment)
                     .into_any_element()

@@ -178,6 +178,8 @@ impl TryFrom<&ThemeColor> for gpui::Rgba {
 pub struct ThemeSettingsContent {
     /// The default font size for text in the UI.
     pub ui_font_size: Option<FontSize>,
+    /// Text that can be smaller than the configured font size, as percentages of that size.
+    pub text_sizes: Option<TextSizesContent>,
     /// The name of a font to use for rendering in the UI.
     pub ui_font_family: Option<FontFamilyName>,
     /// The font fallbacks to use for rendering in the UI.
@@ -247,6 +249,85 @@ pub struct ThemeSettingsContent {
     /// These values will override the ones on the specified theme
     #[serde(default)]
     pub theme_overrides: HashMap<String, ThemeStyleContent>,
+}
+
+/// Text that can be smaller than the configured font size.
+#[with_fallible_options]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema, MergeFrom, PartialEq)]
+pub struct TextSizesContent {
+    /// Secondary text, such as descriptions, dates and status.
+    ///
+    /// Percentage of the UI font size, from 50 to 100. Default: 92
+    pub small: Option<TextPercent>,
+    /// The smallest text, such as badges and counts.
+    ///
+    /// Percentage of the UI font size, from 50 to 100. Default: 77
+    pub extra_small: Option<TextPercent>,
+    /// Keyboard shortcuts beside commands and buttons.
+    ///
+    /// Percentage of the UI font size, from 50 to 100. Default: 92
+    pub shortcuts: Option<TextPercent>,
+    /// Paths beside tab titles.
+    ///
+    /// Percentage of the UI font size, from 50 to 100. Default: 100
+    pub tab_paths: Option<TextPercent>,
+    /// File names, paths and breadcrumbs in multi-file editors, such as diffs.
+    ///
+    /// Percentage of the editor font size, from 50 to 100. Default: 100
+    pub file_headers: Option<TextPercent>,
+    /// Diagnostics shown at the end of a line.
+    ///
+    /// Percentage of the editor font size, from 50 to 100. Default: 100
+    pub inline_diagnostics: Option<TextPercent>,
+    /// Code lenses above a line.
+    ///
+    /// Percentage of the editor font size, from 50 to 100. Default: 90
+    pub code_lens: Option<TextPercent>,
+}
+
+/// A text size as a percentage of the configured font size.
+#[derive(
+    Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, MergeFrom, PartialEq, PartialOrd,
+)]
+#[serde(transparent)]
+pub struct TextPercent(
+    #[serde(serialize_with = "serialize_f32_with_two_decimal_places")]
+    #[schemars(range(min = 50, max = 100))]
+    pub f32,
+);
+
+impl TextPercent {
+    pub const MIN: f32 = 50.;
+    pub const MAX: f32 = 100.;
+
+    /// Returns the percentage as a multiplier, limited to the supported range.
+    pub fn scale(self) -> f32 {
+        self.0.clamp(Self::MIN, Self::MAX) / 100.
+    }
+}
+
+impl Display for TextPercent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}%", (self.0 * 100.).round() / 100.)
+    }
+}
+
+impl std::str::FromStr for TextPercent {
+    type Err = std::num::ParseFloatError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        text.trim()
+            .trim_end_matches('%')
+            .trim_end()
+            .parse()
+            .map(Self)
+    }
+}
+
+impl From<f32> for TextPercent {
+    fn from(value: f32) -> Self {
+        Self(value)
+    }
 }
 
 /// A font size value in pixels, wrapping around `f32` for custom settings UI rendering.

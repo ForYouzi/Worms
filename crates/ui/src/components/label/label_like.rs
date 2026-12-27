@@ -278,10 +278,10 @@ impl RenderOnce for LabelLike {
                     .text_ellipsis_middle()
             })
             .text_color(color)
-            .font_weight(
-                self.weight
-                    .unwrap_or(theme::theme_settings(cx).ui_font(cx).weight),
-            )
+            .font_weight(self.weight.unwrap_or_else(|| match self.size {
+                LabelSize::Large => crate::title_weight(cx),
+                _ => theme::theme_settings(cx).ui_font(cx).weight,
+            }))
             .children(self.children)
     }
 }

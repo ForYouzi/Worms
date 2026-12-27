@@ -28,7 +28,7 @@ use markdown::{
 use project::search::SearchQuery;
 use project::{Project, ProjectPath, image_store};
 use settings::{SeedQuerySetting, Settings, update_settings_file};
-use theme::{SystemAppearance, Theme, ThemeRegistry};
+use theme::{SystemAppearance, TextCategory, Theme, ThemeRegistry};
 use theme_settings::ThemeSettings;
 use ui::utils::WithRemSize;
 use ui::{
@@ -1796,7 +1796,9 @@ impl Item for MarkdownPreviewView {
                 this.child(
                     Label::new(description)
                         .single_line()
-                        .size(LabelSize::XSmall)
+                        .size(LabelSize::Custom(ui::text_rems(TextCategory::TabPaths, cx)))
+                        // Keep a path the size of its title from reading as part of the name.
+                        .ml_1()
                         .when(params.truncate_title_middle, |this| {
                             this.truncate_start().flex_shrink()
                         })

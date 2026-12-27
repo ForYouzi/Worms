@@ -614,28 +614,22 @@ impl PickerDelegate for StashListDelegate {
                 .border_color(cx.theme().colors().border_variant)
                 .child(
                     Button::new("drop-stash", "Drop")
-                        .key_binding(
-                            KeyBinding::for_action_in(
-                                &stash_picker::DropStashItem,
-                                &focus_handle,
-                                cx,
-                            )
-                            .map(|kb| kb.size(rems_from_px(12_f32))),
-                        )
+                        .key_binding(KeyBinding::for_action_in(
+                            &stash_picker::DropStashItem,
+                            &focus_handle,
+                            cx,
+                        ))
                         .on_click(|_, window, cx| {
                             window.dispatch_action(stash_picker::DropStashItem.boxed_clone(), cx)
                         }),
                 )
                 .child(
                     Button::new("view-stash", "View")
-                        .key_binding(
-                            KeyBinding::for_action_in(
-                                &stash_picker::ShowStashItem,
-                                &focus_handle,
-                                cx,
-                            )
-                            .map(|kb| kb.size(rems_from_px(12_f32))),
-                        )
+                        .key_binding(KeyBinding::for_action_in(
+                            &stash_picker::ShowStashItem,
+                            &focus_handle,
+                            cx,
+                        ))
                         .on_click(cx.listener(move |picker, _, window, cx| {
                             cx.stop_propagation();
                             let selected_ix = picker.delegate.selected_index();
@@ -644,20 +638,18 @@ impl PickerDelegate for StashListDelegate {
                 )
                 .child(
                     Button::new("pop-stash", "Pop")
-                        .key_binding(
-                            KeyBinding::for_action_in(&menu::SecondaryConfirm, &focus_handle, cx)
-                                .map(|kb| kb.size(rems_from_px(12_f32))),
-                        )
+                        .key_binding(KeyBinding::for_action_in(
+                            &menu::SecondaryConfirm,
+                            &focus_handle,
+                            cx,
+                        ))
                         .on_click(|_, window, cx| {
                             window.dispatch_action(menu::SecondaryConfirm.boxed_clone(), cx)
                         }),
                 )
                 .child(
                     Button::new("apply-stash", "Apply")
-                        .key_binding(
-                            KeyBinding::for_action_in(&menu::Confirm, &focus_handle, cx)
-                                .map(|kb| kb.size(rems_from_px(12_f32))),
-                        )
+                        .key_binding(KeyBinding::for_action_in(&menu::Confirm, &focus_handle, cx))
                         .on_click(|_, window, cx| {
                             window.dispatch_action(menu::Confirm.boxed_clone(), cx)
                         }),

@@ -2,6 +2,25 @@ use gpui::{App, Font, Global, Pixels};
 
 use crate::UiDensity;
 
+/// Text that can be smaller than the configured font size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextCategory {
+    /// Secondary text, such as descriptions, dates and status.
+    Small,
+    /// The smallest text, such as badges and counts.
+    ExtraSmall,
+    /// Keyboard shortcuts beside commands and buttons.
+    Shortcuts,
+    /// Paths beside tab titles.
+    TabPaths,
+    /// File names, paths and breadcrumbs in multi-file editors, such as diffs.
+    FileHeaders,
+    /// Diagnostics shown at the end of a line.
+    InlineDiagnostics,
+    /// Code lenses above a line.
+    CodeLens,
+}
+
 /// Trait for providing theme-related settings (fonts, font sizes, UI density)
 /// without coupling to the concrete settings infrastructure.
 ///
@@ -18,6 +37,9 @@ pub trait ThemeSettingsProvider: Send + Sync + 'static {
 
     /// Returns the buffer font size in pixels.
     fn buffer_font_size(&self, cx: &App) -> Pixels;
+
+    /// Returns the size of a text category relative to its font size, at most 1.
+    fn text_scale(&self, category: TextCategory, cx: &App) -> f32;
 
     /// Returns the current UI density setting.
     fn ui_density(&self, cx: &App) -> UiDensity;

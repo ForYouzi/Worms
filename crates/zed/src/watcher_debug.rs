@@ -469,9 +469,12 @@ impl Focusable for WatcherDebug {
 }
 
 impl Render for WatcherDebug {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let ui_font = theme_settings::setup_ui_font(window, cx);
+
         v_flex()
             .size_full()
+            .font(ui_font)
             .overflow_hidden()
             .bg(cx.theme().colors().editor_background)
             .text_color(cx.theme().colors().text)
@@ -817,7 +820,8 @@ mod tests {
             ButtonSize::Default.rems().to_pixels(window.rem_size())
                 + DynamicSpacing::Base04.rems(cx).to_pixels(window.rem_size()) * 2.
         });
-        assert_eq!(footer.size.height, status_bar_height);
+        // Layout snaps to whole pixels.
+        assert_eq!(footer.size.height.round(), status_bar_height.round());
         for (selector, tab) in [
             ("TAB-Watch Roots", WatcherTab::WatchRoots),
             ("TAB-Scan Exclusions", WatcherTab::ScanExclusions),

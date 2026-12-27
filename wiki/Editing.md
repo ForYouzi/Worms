@@ -38,6 +38,30 @@ Worms shows a merge conflict indicator by default. Set `"git": { "show_merge_con
 
 Usage metrics and crash reports are off by default. Worms does not poll Zed for app updates. Check [Desktop releases](https://github.com/ForYouzi/Worms/wiki/Releases) for new versions.
 
+## Text sizes
+
+Interface text uses `ui_font_size`. Editor text uses `buffer_font_size`. Interface text is never larger than these sizes, so titles are bolder instead. Headings in the Markdown preview keep larger sizes.
+
+Some text can be smaller. Open **Settings → Appearance → Text Sizes** to set each kind as a percentage, from 50 to 100:
+
+| Key in `text_sizes` | Text | Default | Percentage of |
+| --- | --- | --- | --- |
+| `small` | Descriptions, dates and status | 92 | `ui_font_size` |
+| `extra_small` | Badges and counts | 77 | `ui_font_size` |
+| `shortcuts` | Keyboard shortcuts beside commands and buttons | 92 | `ui_font_size` |
+| `tab_paths` | Paths beside tab titles | 100 | `ui_font_size` |
+| `file_headers` | File names, paths and breadcrumbs in diffs and other multi-file editors | 100 | `buffer_font_size` |
+| `inline_diagnostics` | Diagnostics at the end of a line | 100 | `buffer_font_size` |
+| `code_lens` | Code lenses above a line | 90 | `buffer_font_size` |
+
+For example, this makes small text and shortcuts full size:
+
+```json
+{ "text_sizes": { "small": 100, "shortcuts": 100 } }
+```
+
+The commit message editor uses `buffer_font_size` unless you set `git_commit_buffer_font_size`. The Markdown preview uses `ui_font_size` unless you set `markdown_preview.font_size`.
+
 ## Customize Vim
 
 Vim mode is on by default. Set `"vim_mode": false` to turn it off. In Normal and Visual mode, and in panels such as the project panel, `;` opens command mode just like `:`. After a count, as in `3;`, it starts with a line range; in Visual mode it starts with the selection. After an operator, as in `d;`, `;` still repeats the last find, and `,` repeats it backward.
@@ -61,4 +85,6 @@ Set `"helix_mode": true` to use Helix keys. In Normal mode and in panels, press 
 
 ## Share support details
 
-Run `worms: about` or choose **About Worms**. The window shows the version, commit SHA, release channel, OS name and version, CPU architecture, and paths to the config folder, log file, data folder and extensions folder. **Copy Details** copies the same text to the clipboard, not the contents of those files. Check paths for private information before sharing.
+Run `worms: about` or choose **About Worms**. The window shows the version, a short commit SHA, OS name and version, CPU architecture, and paths to the config folder, log file, data folder and extensions folder. Preview builds also show their release channel. Hover over the commit or a path to see it in full, or use the folder button to show a path in the file manager. The links open the documentation, release notes, issue tracker and licenses.
+
+**Copy Details** copies the full version, commit, channel, system and paths to the clipboard, not the contents of those files. Check paths for private information before sharing.

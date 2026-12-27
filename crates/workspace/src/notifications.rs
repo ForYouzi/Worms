@@ -940,7 +940,9 @@ pub fn markdown_style(window: &Window, cx: &App) -> MarkdownStyle {
         inline_code: TextStyleRefinement {
             background_color: Some(cx.theme().colors().editor_background.opacity(0.5)),
             font_family: Some(buffer_font_family),
+            font_features: Some(settings.buffer_font.features.clone()),
             font_fallbacks: buffer_font_fallbacks,
+            font_weight: Some(settings.buffer_font.weight),
             ..Default::default()
         },
         link: TextStyleRefinement {

@@ -4514,7 +4514,7 @@ impl GitGraph {
                         .child(
                             div()
                                 .id("commit-message")
-                                .text_sm()
+                                .text_ui(cx)
                                 .w_full()
                                 .max_h(line_height * 12.)
                                 .overflow_y_scroll()

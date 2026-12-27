@@ -221,9 +221,7 @@ impl RenderOnce for KeybindingHint {
 
         let size = self
             .size
-            .unwrap_or(TextSize::Small.rems(cx).to_pixels(window.rem_size()));
-
-        let kb_size = size - px(2.0);
+            .unwrap_or(TextSize::Shortcut.rems(cx).to_pixels(window.rem_size()));
 
         let mut base = h_flex();
 
@@ -243,7 +241,7 @@ impl RenderOnce for KeybindingHint {
                     .border_color(border_color)
                     .bg(bg_color)
                     .shadow(vec![BoxShadow::new(px(0.), px(1.), shadow_color)])
-                    .child(self.keybinding.size(rems_from_px(kb_size))),
+                    .child(self.keybinding.size(size)),
             )
             .children(self.suffix)
     }

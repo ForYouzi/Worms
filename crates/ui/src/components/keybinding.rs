@@ -155,7 +155,7 @@ impl KeyBinding {
         self
     }
 
-    /// Sets the size for this [`KeyBinding`].
+    /// Sets the size for this [`KeyBinding`], which is [`TextSize::Shortcut`] by default.
     pub fn size(mut self, size: impl Into<AbsoluteLength>) -> Self {
         self.size = Some(size.into());
         self
@@ -256,6 +256,9 @@ impl RenderOnce for KeyBinding {
             return gpui::Empty.into_any_element();
         }
 
+        let size = self
+            .size
+            .unwrap_or_else(|| TextSize::Shortcut.rems(cx).into());
         let render_keybinding = |keystrokes: &[KeybindingKeystroke]| {
             let color = if self.disabled {
                 Some(Color::Disabled)
@@ -288,7 +291,7 @@ impl RenderOnce for KeyBinding {
                         .children(render_keybinding_keystroke_with_style(
                             keystroke,
                             color,
-                            self.size,
+                            size,
                             PlatformStyle::platform(),
                             self.vim_mode,
                             self.style,
@@ -620,8 +623,10 @@ pub struct KeyIcon {
 }
 
 impl RenderOnce for KeyIcon {
-    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        let size = self.size.unwrap_or(IconSize::Small.rems().into());
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let size = self
+            .size
+            .unwrap_or_else(|| TextSize::default().rems(cx).into());
 
         Icon::new(self.icon)
             .size(IconSize::Custom(size.to_rems(window.rem_size())))

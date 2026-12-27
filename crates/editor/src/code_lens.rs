@@ -10,6 +10,7 @@ use project::{CodeAction, TaskSourceKind, lsp_store::code_lens::CodeLensActions}
 use task::TaskContext;
 use text::ToOffset as _;
 
+use theme::TextCategory;
 use ui::{Context, Window, div, prelude::*};
 
 use crate::{
@@ -642,7 +643,8 @@ fn build_code_lens_renderer(line: CodeLensLine, editor: WeakEntity<Editor>) -> R
         let mut children = Vec::with_capacity((2 * resolved_items.len()).saturating_sub(1));
         let text_style = &cx.editor_style.text;
         let font = text_style.font();
-        let font_size = text_style.font_size.to_pixels(cx.window.rem_size()) * 0.9;
+        let font_size = text_style.font_size.to_pixels(cx.window.rem_size())
+            * theme::theme_settings(cx.app).text_scale(TextCategory::CodeLens, cx.app);
         let colors = cx.app.theme().colors();
         let code_lens_color = colors
             .editor_code_lens_foreground

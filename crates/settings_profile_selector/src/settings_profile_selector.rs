@@ -340,9 +340,7 @@ impl PickerDelegate for SettingsProfileSelectorDelegate {
                 .child(
                     Button::new("settings-profile-preview", "Preview")
                         .when(self.preview.enabled, |button| button.color(Color::Accent))
-                        .key_binding(
-                            KeyBinding::for_action(&TogglePreview, cx).size(rems_from_px(12_f32)),
-                        )
+                        .key_binding(KeyBinding::for_action(&TogglePreview, cx))
                         .on_click(|_, window, cx| {
                             window.dispatch_action(picker::TogglePreview.boxed_clone(), cx);
                         }),

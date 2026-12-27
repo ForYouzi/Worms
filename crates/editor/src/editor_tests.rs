@@ -4206,8 +4206,9 @@ async fn test_autoscroll_auto_height_has_no_margin(cx: &mut TestAppContext) {
 
         // Auto-height inputs must ignore even a nonzero configured margin.
         editor.set_vertical_scroll_margin(3, cx);
+        // The cached style still belongs to the previous mode.
         editor
-            .style(cx)
+            .create_style(cx)
             .text
             .line_height_in_pixels(window.rem_size())
     });
