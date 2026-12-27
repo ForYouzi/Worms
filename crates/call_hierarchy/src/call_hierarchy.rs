@@ -842,7 +842,7 @@ impl PickerDelegate for CallHierarchyDelegate {
                         Button::new("collapse-call", "Back")
                             .key_binding(
                                 KeyBinding::for_action_in(&menu::SelectParent, &focus_handle, cx)
-                                    .map(|key_binding| key_binding.size(rems_from_px(12_f32))),
+                                    .map(|key_binding| key_binding),
                             )
                             .on_click(|_, window, cx| {
                                 window.dispatch_action(menu::SelectParent.boxed_clone(), cx);
@@ -854,7 +854,7 @@ impl PickerDelegate for CallHierarchyDelegate {
                         Button::new("expand-call", expand_label)
                             .key_binding(
                                 KeyBinding::for_action_in(&menu::SelectChild, &focus_handle, cx)
-                                    .map(|key_binding| key_binding.size(rems_from_px(12_f32))),
+                                    .map(|key_binding| key_binding),
                             )
                             .on_click(|_, window, cx| {
                                 window.dispatch_action(menu::SelectChild.boxed_clone(), cx);
@@ -863,10 +863,11 @@ impl PickerDelegate for CallHierarchyDelegate {
                 })
                 .child(
                     Button::new("toggle-direction", "Switch Direction")
-                        .key_binding(
-                            KeyBinding::for_action_in(&ToggleDirection, &focus_handle, cx)
-                                .map(|key_binding| key_binding.size(rems_from_px(12_f32))),
-                        )
+                        .key_binding(KeyBinding::for_action_in(
+                            &ToggleDirection,
+                            &focus_handle,
+                            cx,
+                        ))
                         .on_click(|_, window, cx| {
                             window.dispatch_action(ToggleDirection.boxed_clone(), cx);
                         }),

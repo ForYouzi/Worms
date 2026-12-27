@@ -2497,10 +2497,11 @@ impl PickerDelegate for WorktreePickerDelegate {
             .border_color(cx.theme().colors().border_variant)
             .child(
                 Button::new("configure-worktree-tasks", "Automate Setup")
-                    .key_binding(
-                        KeyBinding::for_action_in(&OpenWorktreeSetupTasks, &focus_handle, cx)
-                            .map(|kb| kb.size(rems_from_px(12_f32))),
-                    )
+                    .key_binding(KeyBinding::for_action_in(
+                        &OpenWorktreeSetupTasks,
+                        &focus_handle,
+                        cx,
+                    ))
                     .on_click(|_, window, cx| {
                         window.dispatch_action(OpenWorktreeSetupTasks.boxed_clone(), cx)
                     }),
@@ -2511,10 +2512,11 @@ impl PickerDelegate for WorktreePickerDelegate {
                 footer
                     .child(
                         Button::new("create-worktree", "Create")
-                            .key_binding(
-                                KeyBinding::for_action_in(&menu::Confirm, &focus_handle, cx)
-                                    .map(|kb| kb.size(rems_from_px(12_f32))),
-                            )
+                            .key_binding(KeyBinding::for_action_in(
+                                &menu::Confirm,
+                                &focus_handle,
+                                cx,
+                            ))
                             .on_click(|_, window, cx| {
                                 window.dispatch_action(menu::Confirm.boxed_clone(), cx)
                             }),
@@ -2538,14 +2540,11 @@ impl PickerDelegate for WorktreePickerDelegate {
                                 let focus_handle = focus_handle.clone();
                                 this.child(
                                     Button::new("delete-worktree", "Delete")
-                                        .key_binding(
-                                            KeyBinding::for_action_in(
-                                                &DeleteWorktree,
-                                                &focus_handle,
-                                                cx,
-                                            )
-                                            .map(|kb| kb.size(rems_from_px(12_f32))),
-                                        )
+                                        .key_binding(KeyBinding::for_action_in(
+                                            &DeleteWorktree,
+                                            &focus_handle,
+                                            cx,
+                                        ))
                                         .on_click(|_, window, cx| {
                                             window.dispatch_action(DeleteWorktree.boxed_clone(), cx)
                                         }),
@@ -2555,14 +2554,11 @@ impl PickerDelegate for WorktreePickerDelegate {
                                 let focus_handle = focus_handle.clone();
                                 this.child(
                                     Button::new("open-in-new-window", "Open in New Window")
-                                        .key_binding(
-                                            KeyBinding::for_action_in(
-                                                &menu::SecondaryConfirm,
-                                                &focus_handle,
-                                                cx,
-                                            )
-                                            .map(|kb| kb.size(rems_from_px(12_f32))),
-                                        )
+                                        .key_binding(KeyBinding::for_action_in(
+                                            &menu::SecondaryConfirm,
+                                            &focus_handle,
+                                            cx,
+                                        ))
                                         .on_click(|_, window, cx| {
                                             window.dispatch_action(
                                                 menu::SecondaryConfirm.boxed_clone(),
@@ -2574,14 +2570,11 @@ impl PickerDelegate for WorktreePickerDelegate {
                             .when(!is_deleting, |this| {
                                 this.child(
                                     Button::new("open-worktree", "Open")
-                                        .key_binding(
-                                            KeyBinding::for_action_in(
-                                                &menu::Confirm,
-                                                &focus_handle,
-                                                cx,
-                                            )
-                                            .map(|kb| kb.size(rems_from_px(12_f32))),
-                                        )
+                                        .key_binding(KeyBinding::for_action_in(
+                                            &menu::Confirm,
+                                            &focus_handle,
+                                            cx,
+                                        ))
                                         .on_click(|_, window, cx| {
                                             window.dispatch_action(menu::Confirm.boxed_clone(), cx)
                                         }),

@@ -553,6 +553,19 @@ pub struct EditorStyle {
     pub show_underlines: bool,
 }
 
+impl EditorStyle {
+    /// The rem size for interface elements inside an editor, so that default interface text,
+    /// which is 1rem, matches the editor's own text.
+    ///
+    /// Returns `None` when the text is sized in rems, because it already follows the window.
+    pub(crate) fn embedded_rem_size(&self) -> Option<Pixels> {
+        match self.text.font_size {
+            AbsoluteLength::Pixels(pixels) => Some(pixels),
+            AbsoluteLength::Rems(_) => None,
+        }
+    }
+}
+
 impl Default for EditorStyle {
     fn default() -> Self {
         static NONE_SYNTAX: std::sync::LazyLock<Arc<SyntaxTheme>> =
@@ -11631,7 +11644,7 @@ impl Editor {
                 font_family: settings.ui_font.family.clone(),
                 font_features: settings.ui_font.features.clone(),
                 font_fallbacks: settings.ui_font.fallbacks.clone(),
-                font_size: rems(0.875).into(),
+                font_size: TextSize::Default.rems(cx).into(),
                 font_weight: settings.ui_font.weight,
                 line_height: relative(settings.buffer_line_height.value()),
                 ..Default::default()
@@ -12927,7 +12940,8 @@ impl ui_input::ErasedEditor for ErasedEditorImpl {
         let text_style = TextStyle {
             font_family: settings.ui_font.family.clone(),
             font_features: settings.ui_font.features.clone(),
-            font_size: rems(0.875).into(),
+            font_fallbacks: settings.ui_font.fallbacks.clone(),
+            font_size: TextSize::Default.rems(cx).into(),
             font_weight: settings.ui_font.weight,
             font_style: FontStyle::Normal,
             line_height: relative(1.2),
@@ -13328,6 +13342,7 @@ impl PromptEditor {
                 cx.theme().colors().text
             },
             font_family: settings.buffer_font.family.clone(),
+            font_features: settings.buffer_font.features.clone(),
             font_fallbacks: settings.buffer_font.fallbacks.clone(),
             font_size: settings.buffer_font_size(cx).into(),
             font_weight: settings.buffer_font.weight,

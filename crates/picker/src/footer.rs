@@ -143,10 +143,7 @@ impl<D: PickerDelegate> Picker<D> {
             .child(
                 Button::new("picker-preview-toggle", "Preview")
                     .when(preview_visible, |this| this.color(Color::Accent))
-                    .key_binding(
-                        KeyBinding::for_action_in(&TogglePreview, &focus_handle, cx)
-                            .size(rems_from_px(12_f32)),
-                    )
+                    .key_binding(KeyBinding::for_action_in(&TogglePreview, &focus_handle, cx))
                     .on_click(
                         cx.listener(|this, _, window, cx| this.toggle_preview_visible(window, cx)),
                     ),
@@ -199,10 +196,11 @@ impl<D: PickerDelegate> Picker<D> {
             .with_handle(self.actions_menu_handle.clone())
             .trigger(
                 Button::new("picker-actions-trigger", "Actions…")
-                    .key_binding(
-                        KeyBinding::for_action_in(&ToggleActionsMenu, &focus_handle, cx)
-                            .size(rems_from_px(12_f32)),
-                    )
+                    .key_binding(KeyBinding::for_action_in(
+                        &ToggleActionsMenu,
+                        &focus_handle,
+                        cx,
+                    ))
                     .selected_style(ui::ButtonStyle::Tinted(ui::TintColor::Accent)),
             )
             .menu(move |window, cx| {

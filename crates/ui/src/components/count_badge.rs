@@ -35,8 +35,8 @@ impl RenderOnce for CountBadge {
             .top_0()
             .right_0()
             .p_px()
-            .h_3p5()
-            .min_w_3p5()
+            .h_4()
+            .min_w_4()
             .rounded_full()
             .justify_center()
             .text_center()
@@ -46,7 +46,8 @@ impl RenderOnce for CountBadge {
             .shadow_sm()
             .child(
                 Label::new(label)
-                    .size(LabelSize::Custom(rems_from_px(9_f32)))
+                    .size(LabelSize::XSmall)
+                    .line_height_style(LineHeightStyle::UiLabel)
                     .weight(FontWeight::MEDIUM),
             )
     }

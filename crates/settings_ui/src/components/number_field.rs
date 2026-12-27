@@ -13,7 +13,7 @@ use gpui::{
 
 use settings::{
     CenteredPaddingSettings, CodeFade, DelayMs, FontSize, FontWeightContent, InactiveOpacity,
-    MinimumContrast, PixelSetting,
+    MinimumContrast, PixelSetting, TextPercent,
 };
 use ui::prelude::*;
 use zed_actions::editor::{MoveDown, MoveUp};
@@ -118,6 +118,14 @@ impl_newtype_numeric_stepper_float!(
 );
 impl_newtype_numeric_stepper_float!(CodeFade, 0.1, 0.2, 0.05, 0.0, 0.9);
 impl_newtype_numeric_stepper_float!(FontSize, 1.0, 4.0, 0.5, 6.0, 72.0);
+impl_newtype_numeric_stepper_float!(
+    TextPercent,
+    1.0,
+    10.0,
+    1.0,
+    TextPercent::MIN,
+    TextPercent::MAX
+);
 impl_newtype_numeric_stepper_float!(InactiveOpacity, 0.1, 0.2, 0.05, 0.0, 1.0);
 impl_newtype_numeric_stepper_float!(MinimumContrast, 1., 10., 0.5, 0.0, 106.0);
 impl_newtype_numeric_stepper_float!(PixelSetting, 1.0, 10.0, 0.5, 0.0, f32::MAX);
@@ -729,6 +737,15 @@ impl<T: NumberFieldType> RenderOnce for NumberField<T> {
                                                         this.text(cx).parse::<T>()
                                                     {
                                                         let new_value = clamp_value(parsed_value);
+                                                        // Show the value that applies, not
+                                                        // one outside the allowed range.
+                                                        if new_value != parsed_value {
+                                                            this.set_text(
+                                                                format!("{}", new_value),
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        }
                                                         let on_change =
                                                             on_change_state.read(cx).clone();
 
@@ -883,5 +900,67 @@ impl Component for NumberField<usize> {
                 ),
             ])
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    struct PercentView {
+        value: TextPercent,
+        other: FocusHandle,
+        editor: Option<Entity<Option<WeakEntity<Editor>>>>,
+    }
+
+    impl Render for PercentView {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let field =
+                NumberField::new("percent", self.value, window, cx).mode(NumberFieldMode::Edit, cx);
+            self.editor = Some(field.edit_editor.clone());
+            v_flex()
+                .child(field)
+                .child(div().size_4().track_focus(&self.other))
+        }
+    }
+
+    #[gpui::test]
+    fn leaving_the_field_shows_the_limited_value(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let store = settings::SettingsStore::test(cx);
+            cx.set_global(store);
+            theme_settings::init(theme::LoadThemes::JustBase, cx);
+            editor::init(cx);
+        });
+        let (view, cx) = cx.add_window_view(|_, cx| PercentView {
+            value: TextPercent(100.),
+            other: cx.focus_handle(),
+            editor: None,
+        });
+        cx.run_until_parked();
+        let editor = view.read_with(cx, |view, cx| {
+            let editor = view.editor.as_ref().expect("the field should render");
+            editor
+                .read(cx)
+                .as_ref()
+                .and_then(|editor| editor.upgrade())
+                .expect("the field should have an editor")
+        });
+
+        cx.update(|window, cx| {
+            window.activate_window();
+            editor.focus_handle(cx).focus(window, cx);
+        });
+        cx.run_until_parked();
+        editor.update_in(cx, |editor, window, cx| {
+            editor.set_text("150%", window, cx);
+        });
+        cx.update(|window, cx| {
+            let other = view.read(cx).other.clone();
+            other.focus(window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(editor.read_with(cx, |editor, cx| editor.text(cx)), "100%");
     }
 }

@@ -19,14 +19,12 @@ use std::sync::Arc;
 use ui::ActiveTheme;
 use ui::Button;
 use ui::Clickable;
-use ui::FluentBuilder;
 use ui::KeyBinding;
 use ui::StatefulInteractiveElement;
 use ui::Switch;
 use ui::ToggleState;
 use ui::Tooltip;
 use ui::h_flex;
-use ui::rems_from_px;
 use ui::v_flex;
 use util::shell::Shell;
 
@@ -439,10 +437,7 @@ impl PickerDelegate for TemplatePickerDelegate {
                 .border_color(cx.theme().colors().border_variant)
                 .child(
                     Button::new("run-action", "Continue")
-                        .key_binding(
-                            KeyBinding::for_action(&menu::Confirm, cx)
-                                .map(|kb| kb.size(rems_from_px(12_f32))),
-                        )
+                        .key_binding(KeyBinding::for_action(&menu::Confirm, cx))
                         .on_click(|_, window, cx| {
                             window.dispatch_action(menu::Confirm.boxed_clone(), cx)
                         }),
@@ -636,20 +631,14 @@ impl PickerDelegate for FeaturePickerDelegate {
                 .border_color(cx.theme().colors().border_variant)
                 .child(
                     Button::new("run-action", "Select Feature")
-                        .key_binding(
-                            KeyBinding::for_action(&menu::Confirm, cx)
-                                .map(|kb| kb.size(rems_from_px(12_f32))),
-                        )
+                        .key_binding(KeyBinding::for_action(&menu::Confirm, cx))
                         .on_click(|_, window, cx| {
                             window.dispatch_action(menu::Confirm.boxed_clone(), cx)
                         }),
                 )
                 .child(
                     Button::new("run-action-secondary", "Confirm Selections")
-                        .key_binding(
-                            KeyBinding::for_action(&menu::SecondaryConfirm, cx)
-                                .map(|kb| kb.size(rems_from_px(12_f32))),
-                        )
+                        .key_binding(KeyBinding::for_action(&menu::SecondaryConfirm, cx))
                         .on_click(|_, window, cx| {
                             window.dispatch_action(menu::SecondaryConfirm.boxed_clone(), cx)
                         }),

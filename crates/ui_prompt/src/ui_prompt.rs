@@ -127,13 +127,13 @@ impl Render for ZedPromptRenderer {
             .gap_4()
             .elevation_3(cx)
             .overflow_hidden()
-            .font_family(settings.ui_font.family.clone())
+            .font(settings.ui_font.clone())
             .child(div().w_full().child(MarkdownElement::new(
                 self.message.clone(),
                 markdown_style(true, window, cx),
             )))
             .children(self.detail.clone().map(|detail| {
-                div().w_full().text_xs().child(MarkdownElement::new(
+                div().w_full().text_ui_sm(cx).child(MarkdownElement::new(
                     detail,
                     markdown_style(false, window, cx),
                 ))
@@ -193,6 +193,9 @@ fn markdown_style(main_message: bool, window: &Window, cx: &App) -> MarkdownStyl
 
     base_text_style.refine(&TextStyleRefinement {
         font_family: Some(settings.ui_font.family.clone()),
+        font_features: Some(settings.ui_font.features.clone()),
+        font_fallbacks: settings.ui_font.fallbacks.clone(),
+        font_weight: Some(settings.ui_font.weight),
         font_size: Some(font_size),
         color: Some(color),
         ..Default::default()

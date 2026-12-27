@@ -46,6 +46,7 @@ use std::{
     sync::Arc,
 };
 use text::{BufferId, BufferSnapshot, OffsetRangeExt, Selection, ToPoint as _};
+use theme::TextCategory;
 use ui::{IconDecorationKind, prelude::*};
 use util::{
     ResultExt, TryFutureExt, debug_panic,
@@ -842,7 +843,9 @@ impl Item for Editor {
                 this.child(
                     Label::new(description)
                         .single_line()
-                        .size(LabelSize::XSmall)
+                        .size(LabelSize::Custom(ui::text_rems(TextCategory::TabPaths, cx)))
+                        // Keep a path the size of its title from reading as part of the name.
+                        .ml_1()
                         .when(params.truncate_title_middle, |this| {
                             this.truncate_start().flex_shrink()
                         })

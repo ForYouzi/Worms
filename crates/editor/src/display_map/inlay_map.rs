@@ -25,7 +25,9 @@ use std::{
 };
 use sum_tree::{Bias, Cursor, Dimensions, SumTree};
 use text::{ChunkBitmaps, Patch};
-use ui::{ActiveTheme, IntoElement as _, ParentElement as _, Styled as _, div};
+use ui::{
+    ActiveTheme, IntoElement as _, ParentElement as _, Styled as _, StyledTypography as _, div,
+};
 
 use super::{Highlights, custom_highlights::CustomHighlightsChunks, fold_map::ChunkRendererId};
 
@@ -362,7 +364,7 @@ impl<'a> Iterator for InlayChunks<'a> {
                                             .rounded_sm()
                                             .bg(colors.surface_background)
                                             .text_color(colors.text_muted)
-                                            .text_xs()
+                                            .text_ui_sm(cx)
                                             .child(text.trim().to_string()),
                                     )
                                     .into_any_element()

@@ -19,7 +19,7 @@ use settings::{RelativeLineNumbers, Settings};
 use smallvec::SmallVec;
 use sum_tree::Bias;
 use text::BufferId;
-use theme::ActiveTheme;
+use theme::{ActiveTheme, TextCategory};
 use ui::{
     ButtonLike, ContextMenu, DiffStat, Indicator, KeyBinding, Tooltip, prelude::*,
     right_click_menu, text_for_keystroke, utils::WithRemSize,
@@ -726,6 +726,8 @@ pub(crate) fn render_buffer_header(
     let show_open_file_button =
         can_open_excerpts && relative_path.is_some() && (is_selected || header_hovered);
 
+    let text_size = ui::text_rems(TextCategory::FileHeaders, cx);
+
     let header = div()
         .id(("buffer-header", buffer_id.to_proto()))
         .on_hover(move |hovered, _window, cx| {
@@ -879,6 +881,7 @@ pub(crate) fn render_buffer_header(
                                             .child(
                                                 Label::new(filename)
                                                     .single_line()
+                                                    .size(LabelSize::Custom(text_size))
                                                     .color(file_status_label_color(file_status))
                                                     .buffer_font(cx)
                                                     .when(
@@ -909,6 +912,7 @@ pub(crate) fn render_buffer_header(
                                     .when_some(parent_path, |then, path| {
                                         then.child(
                                             Label::new(path)
+                                                .size(LabelSize::Custom(text_size))
                                                 .buffer_font(cx)
                                                 .truncate_start()
                                                 .color(
@@ -957,6 +961,7 @@ pub(crate) fn render_buffer_header(
                                 .when(show_open_file_button, |this| {
                                     this.child(
                                         Button::new("open-file-button", "Open File")
+                                            .label_size(LabelSize::Custom(text_size))
                                             .style(ButtonStyle::OutlinedCustom(
                                                 cx.theme().colors().border.opacity(0.6),
                                             ))

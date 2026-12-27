@@ -1165,6 +1165,7 @@ impl CompletionsMenu {
                                 completion.kind(),
                                 item_ix,
                                 &style,
+                                cx,
                             )),
                         };
 
@@ -1679,13 +1680,14 @@ fn render_completion_kind_letter(
     kind: Option<CompletionItemKind>,
     item_ix: usize,
     style: &EditorStyle,
+    cx: &App,
 ) -> AnyElement {
     let badge = div()
         .flex_none()
-        .w(IconSize::XSmall.rems())
+        .w(TextSize::Default.rems(cx))
         .text_center()
-        .text_size(rems_from_px(11_f32))
-        .line_height(rems_from_px(14_f32));
+        .text_ui_sm(cx)
+        .line_height(TextSize::Default.rems(cx));
 
     let Some(kind) = kind else {
         return badge.into_any_element();

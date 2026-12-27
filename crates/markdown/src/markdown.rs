@@ -2248,6 +2248,10 @@ impl MarkdownElement {
 
         let mut heading_style = self.style.heading.clone();
         let mut heading_text_style = heading_style.text_style().clone();
+        // Headings are often the size of the text around them, so they stand out by weight.
+        heading_text_style
+            .font_weight
+            .get_or_insert(FontWeight::BOLD);
         heading.style().refine(&heading_style);
 
         if let Some(level_style) =
@@ -3766,14 +3770,9 @@ fn apply_heading_style(
     custom_styles: Option<&HeadingLevelStyles>,
     border_color: Option<Hsla>,
 ) -> Div {
-    heading = match level {
-        pulldown_cmark::HeadingLevel::H1 => heading.text_3xl(),
-        pulldown_cmark::HeadingLevel::H2 => heading.text_2xl(),
-        pulldown_cmark::HeadingLevel::H3 => heading.text_xl(),
-        pulldown_cmark::HeadingLevel::H4 => heading.text_lg(),
-        pulldown_cmark::HeadingLevel::H5 => heading.text_base(),
-        pulldown_cmark::HeadingLevel::H6 => heading.text_sm(),
-    };
+    // Interface text is never larger than the configured size. Documents such as the
+    // preview set their own heading sizes below.
+    heading = heading.text_base();
 
     heading = match level {
         pulldown_cmark::HeadingLevel::H1 => heading,
@@ -8113,33 +8112,61 @@ mod tests {
         }
     }
 
+    #[test]
+    fn headings_outside_documents_use_the_text_size() {
+        use pulldown_cmark::HeadingLevel::{H1, H2, H3, H4, H5, H6};
+
+        for level in [H1, H2, H3, H4, H5, H6] {
+            let mut heading = apply_heading_style(div(), level, None, None);
+            assert_eq!(
+                heading.text_style().font_size,
+                Some(rems(1.).into()),
+                "{level:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn headings_outside_documents_are_bold() {
+        for (source, is_bold) in [("# Heading", true), ("Body text", false)] {
+            let text_system = Arc::new(FontRunRecordingTextSystem {
+                text_system: NoopTextSystem,
+                shaped_lines: Mutex::default(),
+                requested_weights: Mutex::default(),
+            });
+            let mut cx = TestAppContext::build_with_text_system(
+                TestDispatcher::new(0),
+                None,
+                text_system.clone(),
+            );
+            render_markdown(source, &mut cx);
+            let weights = text_system
+                .requested_weights
+                .lock()
+                .expect("requested weights lock should not be poisoned")
+                .clone();
+            assert_eq!(weights.contains(&FontWeight::BOLD), is_bold, "{source}");
+        }
+    }
+
     #[gpui::test]
-    fn test_heading_font_sizes_are_distinct(cx: &mut TestAppContext) {
-        let rendered = render_markdown("# H1\n\n## H2\n\n### H3\n\nBody text", cx);
+    fn preview_heading_sizes_are_distinct(cx: &mut TestAppContext) {
+        ensure_theme_initialized(cx);
 
-        assert!(
-            rendered.lines.len() >= 4,
-            "expected at least 4 rendered lines, got {}",
-            rendered.lines.len()
-        );
-
-        let h1_line_height = rendered.lines[0].layout.line_height();
-        let h2_line_height = rendered.lines[1].layout.line_height();
-        let h3_line_height = rendered.lines[2].layout.line_height();
-        let body_line_height = rendered.lines[3].layout.line_height();
-
-        assert!(
-            h1_line_height > h2_line_height,
-            "H1 line height ({h1_line_height:?}) should be greater than H2 ({h2_line_height:?})"
-        );
-        assert!(
-            h2_line_height > h3_line_height,
-            "H2 line height ({h2_line_height:?}) should be greater than H3 ({h3_line_height:?})"
-        );
-        assert!(
-            h3_line_height > body_line_height,
-            "H3 line height ({h3_line_height:?}) should be greater than body text ({body_line_height:?})"
-        );
+        let (_, cx) = cx.add_window_view(|_, _| TestWindow);
+        cx.update(|window, cx| {
+            let style = MarkdownStyle::themed(MarkdownFont::Preview, window, cx);
+            let levels = style
+                .heading_level_styles
+                .expect("the preview should style each heading level");
+            let sizes = [levels.h1, levels.h2, levels.h3, levels.h4].map(|level| {
+                level
+                    .and_then(|level| level.font_size)
+                    .expect("heading size")
+                    .to_pixels(window.rem_size())
+            });
+            assert!(sizes.is_sorted_by(|a, b| a > b), "got {sizes:?}");
+        });
     }
 
     #[gpui::test]
@@ -8662,6 +8689,7 @@ mod tests {
         let text_system = Arc::new(FontRunRecordingTextSystem {
             text_system: NoopTextSystem,
             shaped_lines: Mutex::default(),
+            requested_weights: Mutex::default(),
         });
         let mut cx = TestAppContext::build_with_text_system(
             TestDispatcher::new(0),
@@ -9626,6 +9654,7 @@ mod tests {
     struct FontRunRecordingTextSystem {
         text_system: NoopTextSystem,
         shaped_lines: Mutex<Vec<(String, Vec<usize>)>>,
+        requested_weights: Mutex<Vec<FontWeight>>,
     }
 
     impl PlatformTextSystem for FontRunRecordingTextSystem {
@@ -9638,6 +9667,10 @@ mod tests {
         }
 
         fn font_id(&self, descriptor: &Font) -> anyhow::Result<FontId> {
+            self.requested_weights
+                .lock()
+                .expect("requested weights lock should not be poisoned")
+                .push(descriptor.weight);
             self.text_system.font_id(descriptor)
         }
 

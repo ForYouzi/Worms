@@ -2100,8 +2100,7 @@ impl Render for KeymapEditor {
                                     .child(
                                         Button::new("edit-in-json", "Edit in JSON")
                                             .key_binding(
-                                                ui::KeyBinding::for_action_in(&zed_actions::OpenKeymapFile, &focus_handle, cx)
-                                                    .map(|kb| kb.size(rems_from_px(10_f32))),
+                                                ui::KeyBinding::for_action_in(&zed_actions::OpenKeymapFile, &focus_handle, cx),
                                             )
                                             .on_click(|_, window, cx| {
                                                 window.dispatch_action(
@@ -2114,8 +2113,7 @@ impl Render for KeymapEditor {
                                         Button::new("create", "Create Keybinding")
                                             .style(ButtonStyle::Outlined)
                                             .key_binding(
-                                                ui::KeyBinding::for_action_in(&OpenCreateKeybindingModal, &focus_handle, cx)
-                                                    .map(|kb| kb.size(rems_from_px(10_f32))),
+                                                ui::KeyBinding::for_action_in(&OpenCreateKeybindingModal, &focus_handle, cx),
                                             )
                                             .on_click(|_, window, cx| {
                                                 window.dispatch_action(
@@ -3487,7 +3485,7 @@ impl Render for ActionArgumentsEditor {
 
         let text_style = {
             TextStyleRefinement {
-                font_size: Some(rems(0.875).into()),
+                font_size: Some(TextSize::Default.rems(cx).into()),
                 font_weight: Some(settings.buffer_font.weight),
                 line_height: Some(relative(1.2)),
                 color: self.is_loading.then_some(colors.text_disabled),

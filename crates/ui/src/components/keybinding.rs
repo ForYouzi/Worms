@@ -155,7 +155,7 @@ impl KeyBinding {
         self
     }
 
-    /// Sets the size for this [`KeyBinding`].
+    /// Sets the size for this [`KeyBinding`], which is [`TextSize::Shortcut`] by default.
     pub fn size(mut self, size: impl Into<AbsoluteLength>) -> Self {
         self.size = Some(size.into());
         self
@@ -256,6 +256,9 @@ impl RenderOnce for KeyBinding {
             return gpui::Empty.into_any_element();
         }
 
+        let size = self
+            .size
+            .unwrap_or_else(|| TextSize::Shortcut.rems(cx).into());
         let render_keybinding = |keystrokes: &[KeybindingKeystroke]| {
             let color = if self.disabled {
                 Some(Color::Disabled)
@@ -288,7 +291,7 @@ impl RenderOnce for KeyBinding {
                         .children(render_keybinding_keystroke_with_style(
                             keystroke,
                             color,
-                            self.size,
+                            size,
                             PlatformStyle::platform(),
                             self.vim_mode,
                             self.style,
@@ -620,8 +623,10 @@ pub struct KeyIcon {
 }
 
 impl RenderOnce for KeyIcon {
-    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        let size = self.size.unwrap_or(IconSize::Small.rems().into());
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let size = self
+            .size
+            .unwrap_or_else(|| TextSize::default().rems(cx).into());
 
         Icon::new(self.icon)
             .size(IconSize::Custom(size.to_rems(window.rem_size())))
@@ -945,5 +950,45 @@ mod tests {
             ),
             "Shift-PageUp".to_string()
         );
+    }
+
+    #[gpui::test]
+    fn shortcuts_follow_their_text_size_at_once(cx: &mut gpui::TestAppContext) {
+        use gpui::UpdateGlobal as _;
+
+        struct ShortcutView;
+
+        impl Render for ShortcutView {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                theme_settings::setup_ui_font(window, cx);
+                let keystroke = KeybindingKeystroke::from_keystroke(Keystroke::parse("a").unwrap());
+                // A row of its own height, not stretched to the window.
+                h_flex().child(KeyBinding::from_keystrokes([keystroke].into(), false))
+            }
+        }
+
+        cx.update(|cx| {
+            settings::init(cx);
+            theme_settings::init(theme::LoadThemes::JustBase, cx);
+        });
+        let (_, cx) = cx.add_window_view(|_, _| ShortcutView);
+        let mut height_at = |percent: u32| {
+            cx.update(|window, cx| {
+                settings::SettingsStore::update_global(cx, |store, cx| {
+                    let text_sizes = format!(r#""text_sizes": {{ "shortcuts": {percent} }}"#);
+                    store
+                        .set_user_settings(
+                            &format!(r#"{{ "ui_font_size": 20, {text_sizes} }}"#),
+                            cx,
+                        )
+                        .expect("settings should parse");
+                });
+                window.refresh();
+            });
+            cx.run_until_parked();
+            cx.debug_bounds("KEY_BINDING-a").unwrap().size.height
+        };
+        // The padding around the text does not change.
+        assert_eq!(height_at(100) - height_at(50), px(10.));
     }
 }

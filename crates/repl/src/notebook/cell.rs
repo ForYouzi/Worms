@@ -1080,7 +1080,7 @@ impl RenderableCell for CodeCell {
                             this.child(
                                 div()
                                     .mt_1()
-                                    .text_xs()
+                                    .text_ui_sm(cx)
                                     .text_color(cx.theme().colors().text_muted)
                                     .child(format!("{}", count)),
                             )
@@ -1164,7 +1164,7 @@ impl Render for CodeCell {
                                             .py_0p5()
                                             .rounded_md()
                                             .bg(cx.theme().colors().element_background.opacity(0.7))
-                                            .text_xs()
+                                            .text_ui_sm(cx)
                                             .text_color(cx.theme().colors().text_muted)
                                             .child(name),
                                     )
@@ -1212,7 +1212,7 @@ impl Render for CodeCell {
                                                         )
                                                         .child(
                                                             div()
-                                                                .text_xs()
+                                                                .text_ui_sm(cx)
                                                                 .text_color(
                                                                     cx.theme().colors().text_muted,
                                                                 )
@@ -1232,7 +1232,7 @@ impl Render for CodeCell {
                                                         )
                                                         .child(
                                                             div()
-                                                                .text_xs()
+                                                                .text_ui_sm(cx)
                                                                 .text_color(
                                                                     cx.theme().colors().text_muted,
                                                                 )

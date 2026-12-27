@@ -1,3 +1,4 @@
+mod about_window;
 mod app_menus;
 #[cfg(target_os = "macos")]
 pub(crate) mod mac_only_instance;
@@ -33,11 +34,10 @@ use git_ui::staged_diff::StagedDiffToolbar;
 use git_ui::unstaged_diff::UnstagedDiffToolbar;
 use git_ui_core::file_diff_view::FileDiffStyleToolbar;
 use gpui::{
-    Action, App, AppContext as _, ClipboardItem, Context, DismissEvent, Element, Entity,
-    FocusHandle, Focusable, Image, ImageFormat, KeyBinding, ParentElement, PathPromptOptions,
-    PromptLevel, ReadGlobal, SharedString, Size, Task, TaskExt, TitlebarOptions, UpdateGlobal,
-    WeakEntity, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions, actions,
-    image_cache, img, point, px, retain_all,
+    Action, App, AppContext as _, ClipboardItem, Context, DismissEvent, Element, Entity, Focusable,
+    KeyBinding, ParentElement, PathPromptOptions, PromptLevel, ReadGlobal, SharedString, Task,
+    TaskExt, TitlebarOptions, UpdateGlobal, WeakEntity, Window, WindowHandle, WindowKind,
+    WindowOptions, actions, image_cache, point, px, retain_all,
 };
 use image_viewer::ImageInfo;
 use language::Capability;
@@ -61,7 +61,7 @@ use project::{
 use project_panel::ProjectPanel;
 use quick_action_bar::QuickActionBar;
 use recent_projects::open_remote_project;
-use release_channel::{AppCommitSha, AppVersion, ReleaseChannel};
+use release_channel::ReleaseChannel;
 use rope::Rope;
 use search::project_search::ProjectSearchBar;
 use settings::{
@@ -84,7 +84,7 @@ use std::{
 use terminal_view::terminal_panel::{self, TerminalPanel};
 use theme::{ActiveTheme, SystemAppearance, ThemeRegistry};
 use theme_settings::{ThemeSettings, load_user_theme};
-use ui::{Navigable, NavigableEntry, PopoverMenuHandle, TintColor, prelude::*};
+use ui::{PopoverMenuHandle, prelude::*};
 use util::markdown::MarkdownString;
 use util::rel_path::RelPath;
 use util::{ResultExt, asset_str, maybe};
@@ -224,16 +224,7 @@ pub fn init(cx: &mut App) {
     }
 
     cx.on_action(|_: &zed_actions::OpenLicenses, cx| {
-        with_active_or_new_workspace(cx, |workspace, window, cx| {
-            open_bundled_file(
-                workspace,
-                asset_str::<Assets>("licenses.md"),
-                "Open Source License Attribution",
-                "Markdown",
-                window,
-                cx,
-            );
-        });
+        with_active_or_new_workspace(cx, open_licenses);
     })
     .on_action(|&zed_actions::OpenKeymapFile, cx| {
         with_active_or_new_workspace(cx, |_, window, cx| {
@@ -312,7 +303,7 @@ pub fn init(cx: &mut App) {
         });
     })
     .on_action(|_: &About, cx| {
-        open_about_window(cx);
+        about_window::open(cx);
     });
 }
 
@@ -1313,225 +1304,6 @@ fn initialize_pane(
     });
 }
 
-struct PendingAboutWindow;
-
-impl gpui::Global for PendingAboutWindow {}
-
-fn open_about_window(cx: &mut App) {
-    fn about_window_icon(release_channel: ReleaseChannel) -> Arc<Image> {
-        let bytes = match release_channel {
-            ReleaseChannel::Dev => include_bytes!("../resources/app-icon-dev.png").as_slice(),
-            ReleaseChannel::Nightly => {
-                include_bytes!("../resources/app-icon-nightly.png").as_slice()
-            }
-            ReleaseChannel::Preview => {
-                include_bytes!("../resources/app-icon-preview.png").as_slice()
-            }
-            ReleaseChannel::Stable => include_bytes!("../resources/app-icon.png").as_slice(),
-        };
-
-        Arc::new(Image::from_bytes(ImageFormat::PNG, bytes.to_vec()))
-    }
-
-    struct AboutWindow {
-        focus_handle: FocusHandle,
-        ok_entry: NavigableEntry,
-        copy_entry: NavigableEntry,
-        app_icon: Arc<Image>,
-        details: SharedString,
-    }
-
-    impl AboutWindow {
-        fn new(os_version: String, cx: &mut Context<Self>) -> Self {
-            let release_channel = ReleaseChannel::global(cx);
-            let channel = release_channel.dev_name();
-            let version = AppVersion::global(cx);
-            let commit = AppCommitSha::try_global(cx)
-                .map(|sha| sha.full())
-                .filter(|sha| !sha.is_empty())
-                .unwrap_or_else(|| "unknown".into());
-            let details = format!(
-                "Worms {version}\n\
-                 Commit: {commit}\n\
-                 Channel: {channel}\n\
-                 OS: {} {os_version}\n\
-                 Architecture: {}\n\
-                 Config folder: {}\n\
-                 Log file: {}\n\
-                 Data folder: {}\n\
-                 Extensions folder: {}",
-                client::telemetry::os_name(cx),
-                std::env::consts::ARCH,
-                paths::config_dir().display(),
-                paths::log_file().display(),
-                paths::data_dir().display(),
-                paths::extensions_dir().display(),
-            );
-
-            Self {
-                focus_handle: cx.focus_handle(),
-                ok_entry: NavigableEntry::focusable(cx),
-                copy_entry: NavigableEntry::focusable(cx),
-                app_icon: about_window_icon(release_channel),
-                details: details.into(),
-            }
-        }
-
-        fn copy_details(&self, window: &mut Window, cx: &mut Context<Self>) {
-            cx.write_to_clipboard(ClipboardItem::new_string(self.details.to_string()));
-            window.remove_window();
-        }
-    }
-
-    impl Render for AboutWindow {
-        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let ok_is_focused = self.ok_entry.focus_handle.contains_focused(window, cx);
-            let copy_is_focused = self.copy_entry.focus_handle.contains_focused(window, cx);
-
-            Navigable::new(
-                v_flex()
-                    .id("about-window")
-                    .track_focus(&self.focus_handle)
-                    .on_action(cx.listener(|_, _: &menu::Cancel, window, _cx| {
-                        window.remove_window();
-                    }))
-                    .min_w_0()
-                    .size_full()
-                    .bg(cx.theme().colors().editor_background)
-                    .text_color(cx.theme().colors().text)
-                    .p_4()
-                    .when(cfg!(target_os = "macos"), |this| this.pt_10())
-                    .gap_4()
-                    .items_center()
-                    .child(img(self.app_icon.clone()).size_12().flex_none())
-                    .child(
-                        div()
-                            .id("about-details")
-                            .w_full()
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_scroll()
-                            .text_sm()
-                            .child(gpui::Text::new(
-                                "support-details".into(),
-                                self.details.clone(),
-                            )),
-                    )
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .track_focus(&self.ok_entry.focus_handle)
-                                    .on_action(cx.listener(|_, _: &menu::Confirm, window, _cx| {
-                                        window.remove_window();
-                                    }))
-                                    .child(
-                                        Button::new("ok", "OK")
-                                            .full_width()
-                                            .style(ButtonStyle::OutlinedGhost)
-                                            .toggle_state(ok_is_focused)
-                                            .selected_style(ButtonStyle::Tinted(TintColor::Accent))
-                                            .on_click(cx.listener(|_, _, window, _cx| {
-                                                window.remove_window();
-                                            })),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .track_focus(&self.copy_entry.focus_handle)
-                                    .on_action(cx.listener(
-                                        |this, _: &menu::Confirm, window, cx| {
-                                            this.copy_details(window, cx);
-                                        },
-                                    ))
-                                    .child(
-                                        Button::new("copy", "Copy Details")
-                                            .full_width()
-                                            .style(ButtonStyle::Tinted(TintColor::Accent))
-                                            .toggle_state(copy_is_focused)
-                                            .selected_style(ButtonStyle::Tinted(TintColor::Accent))
-                                            .on_click(cx.listener(|this, _event, window, cx| {
-                                                this.copy_details(window, cx);
-                                            })),
-                                    ),
-                            ),
-                    )
-                    .into_any_element(),
-            )
-            .entry(self.ok_entry.clone())
-            .entry(self.copy_entry.clone())
-        }
-    }
-
-    impl Focusable for AboutWindow {
-        fn focus_handle(&self, _cx: &App) -> FocusHandle {
-            self.ok_entry.focus_handle.clone()
-        }
-    }
-
-    // Don't open about window twice
-    if let Some(existing) = cx
-        .windows()
-        .into_iter()
-        .find_map(|w| w.downcast::<AboutWindow>())
-    {
-        existing
-            .update(cx, |about_window, window, cx| {
-                window.activate_window();
-                about_window.ok_entry.focus_handle.focus(window, cx);
-            })
-            .log_err();
-        return;
-    }
-    if cx.has_global::<PendingAboutWindow>() {
-        return;
-    }
-    cx.set_global(PendingAboutWindow);
-
-    let window_size = Size {
-        width: px(560.),
-        height: px(420.),
-    };
-    let display_id = cx.active_display().map(|display| display.id());
-
-    let options = WindowOptions {
-        titlebar: Some(TitlebarOptions {
-            title: Some("About Worms".into()),
-            appears_transparent: true,
-            traffic_light_position: Some(point(px(12.), px(12.))),
-        }),
-        window_bounds: Some(WindowBounds::centered(display_id, window_size, cx)),
-        display_id,
-        is_resizable: false,
-        is_minimizable: false,
-        kind: WindowKind::Floating,
-        app_id: Some(ReleaseChannel::global(cx).app_id().to_owned()),
-        ..Default::default()
-    };
-    let os_version = cx.background_spawn(async { client::telemetry::os_version() });
-    cx.spawn(async move |cx| {
-        let os_version = os_version.await;
-        let result = cx
-            .open_window(options, move |window, cx| {
-                let about_window = cx.new(|cx| AboutWindow::new(os_version, cx));
-                let focus_handle = about_window.read(cx).ok_entry.focus_handle.clone();
-                window.activate_window();
-                focus_handle.focus(window, cx);
-                about_window
-            })
-            .await;
-        cx.update(|cx| {
-            cx.remove_global::<PendingAboutWindow>();
-        });
-        result.map(|_| ())
-    })
-    .detach_and_log_err(cx);
-}
-
 fn install_cli(
     _: &mut Workspace,
     _: &install_cli::InstallCliBinary,
@@ -2434,6 +2206,22 @@ fn open_local_file(
     }
 }
 
+fn open_licenses(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
+    // Release packages generate the attribution, so local builds do not have it.
+    let text = match gpui::AssetSource::load(&Assets, "licenses.md") {
+        Ok(Some(_)) => asset_str::<Assets>("licenses.md"),
+        Ok(None) | Err(_) => "Release packages include the licenses of all dependencies.".into(),
+    };
+    open_bundled_file(
+        workspace,
+        text,
+        "Open Source License Attribution",
+        "Markdown",
+        window,
+        cx,
+    );
+}
+
 fn open_bundled_file(
     workspace: &mut Workspace,
     text: Cow<'static, str>,
@@ -2665,6 +2453,7 @@ mod tests {
     use languages::{markdown_lang, rust_lang};
     use pretty_assertions::{assert_eq, assert_ne};
     use project::{Project, ProjectPath};
+    use release_channel::AppCommitSha;
     use remote::RemoteClient;
     use remote_server::{HeadlessAppState, HeadlessProject};
     use semver::Version;
@@ -6341,7 +6130,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn worms_legacy_about_keymap_opens_and_copies_displayed_details(cx: &mut TestAppContext) {
+    fn worms_legacy_about_keymap_opens_and_copies_every_detail(cx: &mut TestAppContext) {
         let _app_state = init_test(cx);
         cx.update(|cx| {
             init(cx);
@@ -6365,16 +6154,37 @@ mod tests {
         view.simulate_accessibility_activation();
         view.update(|window, _| window.refresh());
         view.run_until_parked();
+        view.update(|window, cx| {
+            assert_eq!(
+                window.rem_size(),
+                ThemeSettings::get_global(cx).ui_font_size(cx),
+                "About should use the interface font size"
+            );
+        });
         let shown = view.update(|window, _| {
             window
                 .last_a11y_tree_update()
                 .expect("About accessibility tree")
                 .nodes
                 .iter()
-                .find_map(|(_, node)| node.value().filter(|text| text.starts_with("Worms ")))
-                .map(str::to_owned)
+                .filter_map(|(_, node)| node.value().or(node.label()).map(str::to_owned))
+                .collect::<Vec<_>>()
         });
-        view.dispatch_action(menu::SelectNext);
+        for expected in [
+            "Documentation",
+            "Release Notes",
+            "Report Issue",
+            "Repository",
+            "Licenses",
+            "Close",
+        ] {
+            assert!(
+                shown.iter().any(|text| text == expected),
+                "{expected} should be accessible, got {shown:?}"
+            );
+        }
+        // Close has focus first, and Copy Details comes before it.
+        view.dispatch_action(menu::SelectPrevious);
         view.dispatch_action(menu::Confirm);
         let copied = cx
             .read_from_clipboard()
@@ -6391,7 +6201,94 @@ mod tests {
             paths::extensions_dir().display(),
         );
         assert_eq!(copied, expected);
-        assert_eq!(shown.as_deref(), Some(copied.as_str()));
+        assert!(
+            cx.windows().contains(&about),
+            "copying should not close About"
+        );
+
+        view.dispatch_action(menu::Cancel);
+        view.run_until_parked();
+        assert!(!cx.windows().contains(&about), "Escape should close About");
+    }
+
+    #[gpui::test]
+    async fn about_controls_work_from_the_keyboard(cx: &mut TestAppContext) {
+        let app_state = init_test(cx);
+        cx.update(|cx| {
+            init(cx);
+            release_channel::init_test(Version::new(1, 2, 3), ReleaseChannel::Stable, cx);
+        });
+        let project = Project::test(app_state.fs.clone(), [], cx).await;
+        let workspace = cx.add_window(|window, cx| MultiWorkspace::test_new(project, window, cx));
+        let open_about = |cx: &mut TestAppContext| {
+            cx.update(|cx| cx.dispatch_action(&zed_actions::About));
+            cx.run_until_parked();
+            let windows = cx.windows();
+            assert_eq!(windows.len(), 2, "only one About window should open");
+            windows
+                .into_iter()
+                .find(|window| *window != workspace.into())
+                .expect("About window")
+        };
+        let about = open_about(cx);
+        assert_eq!(open_about(cx), about, "opening About again should reuse it");
+
+        let mut view = gpui::VisualTestContext::from_window(about, cx);
+        // From Close, the order wraps to the four folders and then the links.
+        for _ in 0..4 {
+            view.dispatch_action(menu::SelectNext);
+        }
+        for url in [
+            "https://github.com/ForYouzi/Worms/wiki",
+            "https://github.com/ForYouzi/Worms/releases/tag/v1.2.3",
+            "https://github.com/ForYouzi/Worms/issues",
+            "https://github.com/ForYouzi/Worms",
+        ] {
+            view.dispatch_action(menu::SelectNext);
+            view.dispatch_action(menu::Confirm);
+            assert_eq!(view.opened_url().as_deref(), Some(url));
+        }
+
+        let small = view.update(|window, _| window.bounds().size);
+        view.update(|window, cx| {
+            cx.update_global::<SettingsStore, _>(|store, cx| {
+                store.update_user_settings(cx, |settings| {
+                    settings.theme.ui_font_size = Some(16.0.into());
+                });
+            });
+            // Watching the settings file refreshes every window in the app.
+            window.refresh();
+        });
+        view.run_until_parked();
+        let large = view.update(|window, _| window.bounds().size);
+        assert!(
+            large.width > small.width && large.height > small.height,
+            "About should grow with the interface font, got {small:?} then {large:?}"
+        );
+        view.update(|_, cx| theme_settings::adjust_ui_font_size(cx, |size| size + px(2.0)));
+        view.run_until_parked();
+        assert!(
+            view.update(|window, _| window.bounds().size.width) > large.width,
+            "About should also grow with temporary zoom"
+        );
+
+        view.dispatch_action(menu::SelectNext);
+        view.dispatch_action(menu::Confirm);
+        cx.run_until_parked();
+        assert!(
+            !cx.windows().contains(&about),
+            "Licenses should close About"
+        );
+        assert_eq!(cx.windows().len(), 1);
+        let title = workspace
+            .update(cx, |multi_workspace, _, cx| {
+                let workspace = multi_workspace.workspace().read(cx);
+                workspace
+                    .active_item(cx)
+                    .map(|item| item.tab_content_text(0, cx))
+            })
+            .unwrap();
+        assert_eq!(title.as_deref(), Some("Open Source License Attribution"));
     }
 
     #[gpui::test]

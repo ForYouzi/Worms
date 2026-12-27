@@ -35,6 +35,44 @@ pub fn appearance_to_mode(appearance: Appearance) -> ThemeAppearanceMode {
 }
 
 /// Customizable settings for the UI and theme system.
+/// The size of each text category relative to its font size.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct TextSizes {
+    small: f32,
+    extra_small: f32,
+    shortcuts: f32,
+    tab_paths: f32,
+    file_headers: f32,
+    inline_diagnostics: f32,
+    code_lens: f32,
+}
+
+impl TextSizes {
+    fn from_content(content: &settings::TextSizesContent) -> Self {
+        Self {
+            small: content.small.unwrap().scale(),
+            extra_small: content.extra_small.unwrap().scale(),
+            shortcuts: content.shortcuts.unwrap().scale(),
+            tab_paths: content.tab_paths.unwrap().scale(),
+            file_headers: content.file_headers.unwrap().scale(),
+            inline_diagnostics: content.inline_diagnostics.unwrap().scale(),
+            code_lens: content.code_lens.unwrap().scale(),
+        }
+    }
+
+    pub(crate) fn scale(&self, category: theme::TextCategory) -> f32 {
+        match category {
+            theme::TextCategory::Small => self.small,
+            theme::TextCategory::ExtraSmall => self.extra_small,
+            theme::TextCategory::Shortcuts => self.shortcuts,
+            theme::TextCategory::TabPaths => self.tab_paths,
+            theme::TextCategory::FileHeaders => self.file_headers,
+            theme::TextCategory::InlineDiagnostics => self.inline_diagnostics,
+            theme::TextCategory::CodeLens => self.code_lens,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, RegisterSetting)]
 pub struct ThemeSettings {
     /// The UI font size. Determines the size of text in the UI,
@@ -42,6 +80,8 @@ pub struct ThemeSettings {
     ///
     /// Changing this will impact the size of all UI elements.
     ui_font_size: Pixels,
+    /// Text that can be smaller than the configured font size.
+    pub(crate) text_sizes: TextSizes,
     /// The font used for UI elements.
     pub ui_font: Font,
     /// The font size used for buffers, and the terminal.
@@ -727,6 +767,7 @@ impl settings::Settings for ThemeSettings {
         let icon_theme_selection: IconThemeSelection = content.icon_theme.clone().unwrap().into();
         Self {
             ui_font_size: clamp_font_size(content.ui_font_size.unwrap().into_gpui()),
+            text_sizes: TextSizes::from_content(content.text_sizes.as_ref().unwrap()),
             ui_font: Font {
                 family: settings::ui_font_family(content.ui_font_family.as_ref().unwrap()),
                 features: content.ui_font_features.clone().unwrap().into_gpui(),
@@ -880,6 +921,18 @@ mod tests {
                 .colors
                 .color(::theme::ThemeColorField::EditorCodeLensForeground),
             green
+        );
+    }
+
+    #[gpui::test]
+    fn commit_editor_follows_the_editor_font_size_by_default(cx: &mut App) {
+        ::settings::init(cx);
+        crate::init(::theme::LoadThemes::JustBase, cx);
+
+        let settings = ThemeSettings::get_global(cx);
+        assert_eq!(
+            settings.git_commit_buffer_font_size(cx),
+            settings.buffer_font_size(cx)
         );
     }
 }

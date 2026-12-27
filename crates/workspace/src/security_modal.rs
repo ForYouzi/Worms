@@ -280,8 +280,7 @@ impl Render for SecurityModal {
                                 KeyBinding::for_action(
                                     &ToggleWorktreeSecurity,
                                     cx,
-                                )
-                                .map(|kb| kb.size(rems_from_px(12_f32))),
+                                ),
                             )
                             .on_click(cx.listener(move |security_modal, _, _, cx| {
                                 security_modal.stay_restricted_and_dismiss(cx);
@@ -293,8 +292,7 @@ impl Render for SecurityModal {
                             .style(ButtonStyle::Filled)
                             .layer(ui::ElevationIndex::ModalSurface)
                             .key_binding(
-                                KeyBinding::for_action(&menu::Confirm, cx)
-                                    .map(|kb| kb.size(rems_from_px(12_f32))),
+                                KeyBinding::for_action(&menu::Confirm, cx),
                             )
                             .on_click(cx.listener(move |security_modal, _, _, cx| {
                                 security_modal.trust_and_dismiss(cx);

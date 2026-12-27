@@ -88,7 +88,7 @@ use std::{
 };
 use sum_tree::Bias;
 use text::{BufferId, ToPoint as _};
-use theme::{ActiveTheme, Appearance, PlayerColor};
+use theme::{ActiveTheme, Appearance, PlayerColor, TextCategory};
 use theme_settings::BufferLineHeight;
 use ui::utils::ensure_minimum_contrast;
 use ui::{ButtonLike, POPOVER_Y_PADDING, Tooltip, prelude::*, scrollbars::ShowScrollbar};
@@ -2104,7 +2104,7 @@ impl EditorElement {
                     .color(cx)
                     .opacity(0.05))
                 .text_color(severity_to_color(&diagnostic_to_render.severity).color(cx))
-                .text_sm()
+                .text_size(ui::text_rems(TextCategory::InlineDiagnostics, cx))
                 .font(style.text.font())
                 .child(diagnostic_to_render.message.clone())
                 .into_any();
@@ -7186,7 +7186,12 @@ pub fn render_breadcrumb_text(
 ) -> gpui::AnyElement {
     const MAX_SEGMENTS: usize = 12;
 
-    let element = h_flex().flex_grow_1().text_ui(cx);
+    let text_size = if multibuffer_header {
+        ui::text_rems(TextCategory::FileHeaders, cx)
+    } else {
+        TextSize::Default.rems(cx)
+    };
+    let element = h_flex().flex_grow_1().text_size(text_size);
 
     let prefix_end_ix = cmp::min(segments.len(), MAX_SEGMENTS / 2);
     let suffix_start_ix = cmp::max(
@@ -7209,6 +7214,7 @@ pub fn render_breadcrumb_text(
         if let Some(font) = &breadcrumb_font {
             text_style.font_family = font.family.clone();
             text_style.font_features = font.features.clone();
+            text_style.font_fallbacks = font.fallbacks.clone();
             text_style.font_style = font.style;
             text_style.font_weight = font.weight;
         }
@@ -7228,7 +7234,10 @@ pub fn render_breadcrumb_text(
     });
 
     let breadcrumbs = Itertools::intersperse_with(highlighted_segments, || {
-        Label::new("›").color(Color::Placeholder).into_any_element()
+        Label::new("›")
+            .size(LabelSize::Custom(text_size))
+            .color(Color::Placeholder)
+            .into_any_element()
     });
 
     let breadcrumbs_stack = h_flex()
@@ -8549,31 +8558,7 @@ impl EditorElement {
                 scale_ui_elements_with_buffer_font_size: true,
                 ..
             }
-            | EditorMode::Minimap { .. } => {
-                let buffer_font_size = self.style.text.font_size;
-                match buffer_font_size {
-                    AbsoluteLength::Pixels(pixels) => {
-                        let rem_size_scale = {
-                            // Our default UI font size is 14px on a 16px base scale.
-                            // This means the default UI font size is 0.875rems.
-                            let default_font_size_scale = 14. / ui::BASE_REM_SIZE_IN_PX;
-
-                            // We then determine the delta between a single rem and the default font
-                            // size scale.
-                            let default_font_size_delta = 1. - default_font_size_scale;
-
-                            // Finally, we add this delta to 1rem to get the scale factor that
-                            // should be used to scale up the UI.
-                            1. + default_font_size_delta
-                        };
-
-                        Some(pixels * rem_size_scale)
-                    }
-                    AbsoluteLength::Rems(rems) => {
-                        Some(rems.to_pixels(ui::BASE_REM_SIZE_IN_PX.into()))
-                    }
-                }
-            }
+            | EditorMode::Minimap { .. } => self.style.embedded_rem_size(),
             // We currently use single-line and auto-height editors in UI contexts,
             // so we don't want to scale everything with the buffer font size, as it
             // ends up looking off.
@@ -14913,5 +14898,76 @@ mod tests {
         expected.sort_by_key(|(row, x, _)| (*row, *x));
 
         assert_eq!(actual, expected, "scale: {scale}, x offset: {x_offset:?}");
+    }
+
+    fn set_font_sizes(ui: f32, buffer: f32, cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            settings::SettingsStore::update_global(cx, |store, cx| {
+                store.update_user_settings(cx, |settings| {
+                    settings.theme.ui_font_size = Some(ui.into());
+                    settings.theme.buffer_font_size = Some(buffer.into());
+                });
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn embedded_interface_text_uses_the_editor_font_size(cx: &mut TestAppContext) {
+        init_test(cx, |_| {});
+        for size in [13., 18.] {
+            set_font_sizes(11., size, cx);
+            let window = cx.add_window(|window, cx| {
+                Editor::new(
+                    EditorMode::full(),
+                    MultiBuffer::build_simple("text", cx),
+                    None,
+                    window,
+                    cx,
+                )
+            });
+            let editor = window.root(cx).unwrap();
+            let rem_size = editor.update(cx, |editor, cx| {
+                let style = editor.style(cx).clone();
+                let element = EditorElement::new(&cx.entity(), style);
+                element.style.embedded_rem_size()
+            });
+            // Default interface text is 1rem.
+            assert_eq!(rem_size, Some(px(size)));
+        }
+    }
+
+    #[gpui::test]
+    fn input_text_uses_the_interface_font_size(cx: &mut TestAppContext) {
+        init_test(cx, |_| {});
+        set_font_sizes(13., 18., cx);
+        for mode in [
+            EditorMode::SingleLine,
+            EditorMode::AutoHeight {
+                min_lines: 1,
+                max_lines: Some(4),
+            },
+        ] {
+            let window = cx.add_window(|window, cx| {
+                Editor::new(
+                    mode.clone(),
+                    MultiBuffer::build_simple("text", cx),
+                    None,
+                    window,
+                    cx,
+                )
+            });
+            window
+                .update(cx, |editor, window, cx| {
+                    theme_settings::setup_ui_font(window, cx);
+                    let style = editor.style(cx);
+                    assert_eq!(
+                        style.text.font_size.to_pixels(window.rem_size()),
+                        px(13.),
+                        "{mode:?}"
+                    );
+                    assert_eq!(style.embedded_rem_size(), None);
+                })
+                .unwrap();
+        }
     }
 }

@@ -1081,6 +1081,175 @@ fn appearance_page() -> SettingsPage {
         ]
     }
 
+    fn text_sizes_section() -> [SettingsPageItem; 8] {
+        [
+            SettingsPageItem::SectionHeader("Text Sizes"),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Small Text",
+                description: "Secondary text, such as descriptions, dates and status. Percentage of the UI font size.",
+                field: Box::new(SettingField {
+                    json_path: Some("text_sizes.small"),
+                    pick: |settings_content| {
+                        settings_content.theme.text_sizes.as_ref()?.small.as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .theme
+                            .text_sizes
+                            .get_or_insert_default()
+                            .small = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Extra Small Text",
+                description: "The smallest text, such as badges and counts. Percentage of the UI font size.",
+                field: Box::new(SettingField {
+                    json_path: Some("text_sizes.extra_small"),
+                    pick: |settings_content| {
+                        settings_content
+                            .theme
+                            .text_sizes
+                            .as_ref()?
+                            .extra_small
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .theme
+                            .text_sizes
+                            .get_or_insert_default()
+                            .extra_small = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Shortcuts",
+                description: "Keyboard shortcuts beside commands and buttons. Percentage of the UI font size.",
+                field: Box::new(SettingField {
+                    json_path: Some("text_sizes.shortcuts"),
+                    pick: |settings_content| {
+                        settings_content
+                            .theme
+                            .text_sizes
+                            .as_ref()?
+                            .shortcuts
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .theme
+                            .text_sizes
+                            .get_or_insert_default()
+                            .shortcuts = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Tab Paths",
+                description: "Paths beside tab titles. Percentage of the UI font size.",
+                field: Box::new(SettingField {
+                    json_path: Some("text_sizes.tab_paths"),
+                    pick: |settings_content| {
+                        settings_content
+                            .theme
+                            .text_sizes
+                            .as_ref()?
+                            .tab_paths
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .theme
+                            .text_sizes
+                            .get_or_insert_default()
+                            .tab_paths = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "File Headers",
+                description: "File names, paths and breadcrumbs in multi-file editors, such as diffs. Percentage of the editor font size.",
+                field: Box::new(SettingField {
+                    json_path: Some("text_sizes.file_headers"),
+                    pick: |settings_content| {
+                        settings_content
+                            .theme
+                            .text_sizes
+                            .as_ref()?
+                            .file_headers
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .theme
+                            .text_sizes
+                            .get_or_insert_default()
+                            .file_headers = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Inline Diagnostics",
+                description: "Diagnostics shown at the end of a line. Percentage of the editor font size.",
+                field: Box::new(SettingField {
+                    json_path: Some("text_sizes.inline_diagnostics"),
+                    pick: |settings_content| {
+                        settings_content
+                            .theme
+                            .text_sizes
+                            .as_ref()?
+                            .inline_diagnostics
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .theme
+                            .text_sizes
+                            .get_or_insert_default()
+                            .inline_diagnostics = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Code Lenses",
+                description: "Code lenses above a line. Percentage of the editor font size.",
+                field: Box::new(SettingField {
+                    json_path: Some("text_sizes.code_lens"),
+                    pick: |settings_content| {
+                        settings_content
+                            .theme
+                            .text_sizes
+                            .as_ref()?
+                            .code_lens
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .theme
+                            .text_sizes
+                            .get_or_insert_default()
+                            .code_lens = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+        ]
+    }
+
     fn markdown_preview_font_section() -> [SettingsPageItem; 5] {
         [
             SettingsPageItem::SectionHeader("Markdown Preview Font"),
@@ -1132,7 +1301,7 @@ fn appearance_page() -> SettingsPage {
             }),
             SettingsPageItem::SettingItem(SettingItem {
                 title: "Font Size",
-                description: "Font size for the markdown preview. Falls back to the editor font size.",
+                description: "Font size for the markdown preview. Falls back to the UI font size.",
                 field: Box::new(SettingField {
                     json_path: Some("markdown_preview.font_size"),
                     pick: |settings_content| {
@@ -1140,7 +1309,7 @@ fn appearance_page() -> SettingsPage {
                             .markdown_preview
                             .as_ref()
                             .and_then(|preview| preview.font_size.as_ref())
-                            .or(settings_content.theme.buffer_font_size.as_ref())
+                            .or(settings_content.theme.ui_font_size.as_ref())
                     },
                     write: |settings_content, value, _| {
                         settings_content
@@ -1467,6 +1636,7 @@ fn appearance_page() -> SettingsPage {
         theme_section(),
         buffer_font_section(),
         ui_font_section(),
+        text_sizes_section(),
         markdown_preview_font_section(),
         mermaid_font_section(),
         text_rendering_section(),
@@ -10121,6 +10291,81 @@ mod tests {
         write_vim_mode_inner(&mut settings, Some(true));
         assert_eq!(settings.vim_mode, Some(true));
         assert_eq!(settings.helix_mode, Some(false));
+    }
+
+    #[gpui::test]
+    fn text_sizes_are_on_the_page_and_save_to_their_own_keys(cx: &mut gpui::App) {
+        settings::init(cx);
+        let page = appearance_page();
+        let fields = page
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                SettingsPageItem::SettingItem(item) => {
+                    let key = item.field.json_path()?.strip_prefix("text_sizes.")?;
+                    let field = item
+                        .field
+                        .as_any()
+                        .downcast_ref::<SettingField<settings::TextPercent>>()
+                        .expect("text sizes should be percentages");
+                    Some((key, field))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            fields.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
+            [
+                "small",
+                "extra_small",
+                "shortcuts",
+                "tab_paths",
+                "file_headers",
+                "inline_diagnostics",
+                "code_lens",
+            ]
+        );
+
+        for (key, field) in fields {
+            let mut content = settings::SettingsContent::default();
+            assert_eq!((field.pick)(&content), None);
+            (field.write)(&mut content, Some(66.0.into()), cx);
+            assert_eq!((field.pick)(&content), Some(&settings::TextPercent(66.0)));
+            assert_eq!(
+                serde_json::to_value(&content.theme.text_sizes).unwrap(),
+                serde_json::json!({ key: 66.0 })
+            );
+        }
+        assert_eq!("85%".parse(), Ok(settings::TextPercent(85.0)));
+    }
+
+    #[gpui::test]
+    fn markdown_preview_font_size_falls_back_to_the_interface_size(cx: &mut gpui::App) {
+        settings::init(cx);
+        let page = appearance_page();
+        let item = page
+            .items
+            .iter()
+            .find_map(|item| match item {
+                SettingsPageItem::SettingItem(item)
+                    if item.field.json_path() == Some("markdown_preview.font_size") =>
+                {
+                    Some(item)
+                }
+                _ => None,
+            })
+            .expect("Markdown preview font size should be on the page");
+        assert!(item.description.contains("UI font size"));
+
+        let field = item
+            .field
+            .as_any()
+            .downcast_ref::<SettingField<settings::FontSize>>()
+            .expect("the setting should be a font size");
+        let mut content = settings::SettingsContent::default();
+        content.theme.ui_font_size = Some(11.0.into());
+        content.theme.buffer_font_size = Some(17.0.into());
+        assert_eq!((field.pick)(&content).map(|size| size.0), Some(11.0));
     }
 
     #[gpui::test]

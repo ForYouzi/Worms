@@ -138,6 +138,8 @@ impl Render for RemoteConnectionPrompt {
         let refinement = TextStyleRefinement {
             font_family: Some(theme.buffer_font.family.clone()),
             font_features: Some(FontFeatures::disable_ligatures()),
+            font_fallbacks: theme.buffer_font.fallbacks.clone(),
+            font_weight: Some(theme.buffer_font.weight),
             font_size: Some(theme.buffer_font_size(cx).into()),
             color: Some(cx.theme().colors().editor_foreground),
             background_color: Some(gpui::transparent_black()),
@@ -166,7 +168,7 @@ impl Render for RemoteConnectionPrompt {
             .when_some(self.prompt.as_ref(), |this, prompt| {
                 this.child(
                     v_flex()
-                        .text_sm()
+                        .text_buffer(cx)
                         .size_full()
                         .overflow_hidden()
                         .child(
@@ -406,10 +408,11 @@ impl Render for RemoteConnectionModal {
                         .spacing(ui::ListItemSpacing::Sparse)
                         .start_slot(Icon::new(IconName::Close).color(Color::Muted))
                         .child(Label::new("Cancel"))
-                        .end_slot(
-                            KeyBinding::for_action_in(&menu::Cancel, &self.focus_handle(cx), cx)
-                                .size(rems_from_px(12_f32)),
-                        )
+                        .end_slot(KeyBinding::for_action_in(
+                            &menu::Cancel,
+                            &self.focus_handle(cx),
+                            cx,
+                        ))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.dismiss(&menu::Cancel, window, cx);
                         })),
